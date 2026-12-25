@@ -65,11 +65,18 @@ const SOURCE_PLATFORMS = {
       platform: "macOS",
       steps: ["await_db_key", "await_sync"],
       setup: {
-        label: "iPhone backup or live sync",
-        prompt: "Ask whether to import an iPhone backup, set up live sync on macOS, or do both. For both, import history first and continue with live sync in the same pipeline."
+        label: "Live sync",
+        prompt: "Start with -p mode=live to sync new messages from WeChat for Mac. Skip the history import."
       }
     },
-    { platform: "iOS", steps: ["await_iphone_backup", "await_zip_export", "await_import"] }
+    {
+      platform: "iOS",
+      steps: ["await_iphone_backup", "await_zip_export", "await_import"],
+      setup: {
+        label: "History from iPhone backup",
+        prompt: "Start with -p mode=history to import chat history from an iPhone backup or exported archive. Stop after the history import without setting up live sync."
+      }
+    }
   ]
 };
 
@@ -85,8 +92,7 @@ function buildPrompt(src, option) {
 function renderSourcePicker(list) {
   const groups = new Map();
   for (const src of list) {
-    // A platform can label existing steps without offering a separate import.
-    const options = SOURCE_PLATFORMS[src.source]?.filter(option => option.setup) || [{ platform: "Other" }];
+    const options = SOURCE_PLATFORMS[src.source] || [{ platform: "Other" }];
     for (const option of options) {
       const { platform, setup } = option;
       if (!groups.has(platform)) groups.set(platform, []);
