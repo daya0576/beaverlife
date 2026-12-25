@@ -127,8 +127,8 @@ export function dataFlow(root, options) {
       const inPort = port(nodes.get(to).inputs, from);
       const x = (vertical ? a.left + a.width / 2 + outPort : a.right) - bounds.left;
       const y = (vertical ? a.bottom : a.top + a.height / 2 + outPort) - bounds.top;
-      const u = (vertical ? b.left + b.width / 2 + inPort : b.left - 3) - bounds.left;
-      const v = (vertical ? b.top - 3 : b.top + b.height / 2 + inPort) - bounds.top;
+      const u = (vertical ? b.left + b.width / 2 + inPort : b.left) - bounds.left;
+      const v = (vertical ? b.top : b.top + b.height / 2 + inPort) - bounds.top;
       const mid = vertical ? (y + v) / 2 : (x + u) / 2;
       const curve = vertical ? `${x},${mid} ${u},${mid}` : `${mid},${y} ${mid},${v}`;
       path.setAttribute("d", `M${x},${y} C${curve} ${u},${v}`);
@@ -228,11 +228,7 @@ export function dataFlow(root, options) {
           </button>`).join("") || '<span class="page-sub">None yet</span>'}</div>
       </section>`).join("");
     root.innerHTML = `<div class="flow-board"><div class="flow-graph">
-      <svg aria-hidden="true">
-        <marker id="flow-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-          <path d="M1 1 5 3 1 5" stroke-linejoin="round" stroke-width="1"/>
-        </marker>
-      </svg>${lanes}</div>
+      <svg aria-hidden="true"></svg>${lanes}</div>
       <div class="flow-detail" aria-live="polite" hidden></div></div>`;
     graph = root.querySelector(".flow-graph");
     const svg = graph.querySelector("svg");
