@@ -35,8 +35,7 @@ _WELCOME_SOURCE_RE = re.compile(r"^/welcome/([a-z0-9][a-z0-9_-]*)\.md$")
 
 _STATIC = Path(__file__).with_name("static")
 _ASSETS = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
+    **{path: ("index.html", "text/html") for path in ("/", "/index.html", "/statistics", "/connections", "/flow")},
     "/static/style.css": ("style.css", "text/css"),
     **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow")},
 }

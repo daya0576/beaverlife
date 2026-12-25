@@ -252,7 +252,7 @@ export function dataFlow(root, options) {
     if (!nodes.size) {
       selected = null;
       graph = null;
-      root.innerHTML = options.inline ? "" : '<div class="panel">No archives yet. <button class="text-btn" data-jump="connections">Go to Connections →</button></div>';
+      root.innerHTML = options.inline ? "" : '<div class="panel">No archives yet. <a class="text-btn" href="/connections" data-jump>Go to Connections →</a></div>';
       return;
     }
     const lanes = columns.map((column, i) => `

@@ -28,46 +28,47 @@ function renderSourceIcon(src) {
   return '<div class="' + cls + '">' + svg + "</div>";
 }
 
-function tabFromHash() {
-  if (["#statistics", "#timeline"].includes(location.hash)) return "statistics";
-  if (location.hash === "#flow") return "flow";
-  return ["#connections", "#sources", "#pipelines"].includes(location.hash) ? "connections" : "home";
-}
+const tabs = [...document.querySelectorAll(".tab-btn")];
 
-function setTab(next) {
+function syncTab() {
+  const hash = location.hash.slice(1);
+  const legacy = hash === "timeline" ? "statistics" : ["sources", "pipelines"].includes(hash) ? "connections" : hash;
+  const tab = tabs.find(link => link.dataset.tab === legacy)
+    || tabs.find(link => link.pathname === location.pathname)
+    || tabs[0];
+  if (location.hash || location.pathname !== tab.pathname) {
+    history.replaceState(null, "", tab.pathname + location.search);
+  }
+  const next = tab.dataset.tab;
   const changed = document.documentElement.dataset.tab !== next;
   if (changed) {
     samples.close();
     preview.close();
   }
   document.documentElement.dataset.tab = next;
-  for (const button of document.querySelectorAll(".tab-btn")) {
-    const active = button.dataset.tab === next;
-    document.getElementById("tab-" + button.dataset.tab).hidden = !active;
-    if (active) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+  for (const link of tabs) {
+    document.getElementById("tab-" + link.dataset.tab).hidden = link !== tab;
+    if (link === tab) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
   if (changed && next === "statistics") {
     calendar.revealDate();
     refreshStatistics();
   }
-  const targetHash = "#" + next;
-  if (location.hash !== targetHash) {
-    history.replaceState(null, "", targetHash);
-  }
 }
 
-document.querySelectorAll(".tab-btn").forEach(btn => {
-  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+document.addEventListener("click", e => {
+  const link = e.target.closest("a.tab-btn, a[data-jump]");
+  if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  if (link.pathname === location.pathname) return;
+  history.pushState(null, "", link.pathname);
+  syncTab();
 });
-window.addEventListener("hashchange", () => setTab(tabFromHash()));
+window.addEventListener("popstate", syncTab);
+window.addEventListener("hashchange", syncTab);
 
 document.getElementById("app-main").addEventListener("click", e => {
-  const jumpBtn = e.target.closest("[data-jump]");
-  if (jumpBtn) {
-    setTab(jumpBtn.dataset.jump);
-    return;
-  }
   const button = e.target.closest("[data-prompt]");
   if (!button) return;
   copyText(button.dataset.prompt).then(() => {
@@ -376,7 +377,7 @@ function render(snap) {
   const repoLabel = repoUrl.replace(/^https?:\/\//, "");
   const storageHtml = snap.initialized
     ? esc(snap.home)
-    : '<div class="row-between"><span style="color:var(--muted)">Not set up</span><button class="text-btn" type="button" data-jump="connections">Go to Connections &rarr;</button></div>';
+    : '<div class="row-between"><span style="color:var(--muted)">Not set up</span><a class="text-btn" href="/connections" data-jump>Go to Connections &rarr;</a></div>';
 
   document.getElementById("overview-card").innerHTML =
     '<div class="kv">' +
@@ -490,5 +491,5 @@ async function poll() {
   }
 }
 
-setTab(tabFromHash());
+syncTab();
 poll();
