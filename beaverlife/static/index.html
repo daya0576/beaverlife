@@ -30,13 +30,6 @@
           <span>Home</span>
         </span>
       </button>
-      <button class="tab-btn" type="button" data-tab="pipelines">
-        <span class="tab-left">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9"/><path d="M6.5 8.2 10.6 15.8"/><path d="M17.5 8.2 13.4 15.8"/></svg>
-          <span>Pipelines</span>
-        </span>
-        <span class="tab-count" id="nav-pipe-count"></span>
-      </button>
       <button class="tab-btn" type="button" data-tab="sources">
         <span class="tab-left">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
@@ -95,20 +88,16 @@
       </section>
     </section>
 
-    <section id="tab-pipelines">
-      <header class="page-head">
-        <h1>Pipelines</h1>
-        <p class="page-sub" id="pipelines-sub">Progress for each ingestion run.</p>
-      </header>
-      <div id="pipelines-list"></div>
-    </section>
-
     <section id="tab-sources">
       <header class="page-head">
         <h1>Data Sources</h1>
-        <p class="page-sub" id="sources-sub"></p>
+        <p class="page-sub">Copy a prompt to your AI agent to continue an import or start a new one.</p>
       </header>
-      <div id="sources-list"></div>
+      <div id="connected-sources"></div>
+      <details id="add-source">
+        <summary>Add data source</summary>
+        <div id="sources-list"></div>
+      </details>
     </section>
   </main>
 </div>

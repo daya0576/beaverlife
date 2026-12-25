@@ -25,13 +25,10 @@ function renderSourceIcon(src) {
 }
 
 function tabFromHash() {
-  if (location.hash === "#sources") return "sources";
-  if (location.hash === "#pipelines") return "pipelines";
-  return "home";
+  return ["#sources", "#pipelines"].includes(location.hash) ? "sources" : "home";
 }
 
-function setTab(tab) {
-  const next = (tab === "sources" || tab === "pipelines") ? tab : "home";
+function setTab(next) {
   document.documentElement.setAttribute("data-tab", next);
   if (next !== "home") {
     samples.close();
@@ -54,20 +51,20 @@ document.getElementById("app-main").addEventListener("click", e => {
     setTab(jumpBtn.dataset.jump);
     return;
   }
-  const tile = e.target.closest(".src-tile");
-  if (tile) {
-    copyText(tile.dataset.prompt || "").then(() => {
-      tile.classList.add("copied");
-      setTimeout(() => {
-        tile.classList.remove("copied");
-      }, 1400);
-    }).catch(() => window.prompt("Copy this import prompt:", tile.dataset.prompt));
-  }
+  const button = e.target.closest("[data-prompt]");
+  if (!button) return;
+  copyText(button.dataset.prompt).then(() => {
+    button.classList.add("copied");
+    setTimeout(() => button.classList.remove("copied"), 1400);
+  }).catch(() => window.prompt("Copy this import prompt:", button.dataset.prompt));
 });
 
 function buildPrompt(src) {
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
-  return "Read " + url + " and help me import my " + (src.title || src.source) + " data.";
+  if (src.pipeline_id) {
+    return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
+  }
+  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data. Keep existing pipelines separate.`;
 }
 
 function renderPipelineStatus(pipe) {
@@ -85,7 +82,7 @@ function renderPipelineStatus(pipe) {
   return { html: "In progress · " + esc(pipe.progress), cls: "active" };
 }
 
-function renderPipelineCard(pipe) {
+function renderPipelineCard(pipe, expanded) {
   const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
   const flow = Array.isArray(pipe.pipeline) ? pipe.pipeline : [];
   const st = renderPipelineStatus(pipe);
@@ -107,31 +104,34 @@ function renderPipelineCard(pipe) {
   if (pipe.l0_count > 0) {
     stateHtml += " · " + countHtml(pipe.l0_count) + " L0 (" + fmtBytes(pipe.l0_bytes) + ")";
   }
+  const id = esc(pipe.pipeline_id);
   const hint = String(pipe.hint || "").trim();
-  return (
-    '<div class="panel">' +
-      '<div class="src-head">' +
-        '<div class="src-ident">' +
-          renderSourceIcon(pipe) +
-          '<div class="src-meta">' +
-            '<div class="src-title-wrap">' +
-              '<span class="src-title">' + esc(pipe.title || pipe.source) + "</span>" +
-              '<code class="src-slug">' + esc(pipe.pipeline_id) + "</code>" +
-            "</div>" +
-            (hint ? '<p class="src-desc">' + esc(hint) + "</p>" : "") +
-          "</div>" +
-        "</div>" +
-        '<span class="status ' + st.cls + '">' + st.html + "</span>" +
-      "</div>" +
-      '<div class="sm-box" style="margin-bottom:0">' +
-        (stepsHtml ? '<div class="sm-steps">' + stepsHtml + "</div>" : "") +
-        '<div class="sm-foot">' +
-          '<span class="sm-flow">' + esc(flowLabel) + "</span>" +
-          '<span class="sm-state">' + stateHtml + "</span>" +
-        "</div>" +
-      "</div>" +
-    "</div>"
-  );
+  return `
+    <div class="source-row">
+      <details data-pipeline="${id}" ${expanded ? "open" : ""}>
+        <summary>
+          ${renderSourceIcon(pipe)}
+          <span class="src-meta">
+            <strong>${esc(pipe.title || pipe.source)}</strong>
+            <code>${id}</code>
+          </span>
+          <span class="status ${st.cls}">${st.html}</span>
+        </summary>
+        <div class="src-body">
+          ${hint ? `<p class="src-desc">${esc(hint)}</p>` : ""}
+          <div class="sm-box">
+            ${stepsHtml ? `<div class="sm-steps">${stepsHtml}</div>` : ""}
+            <div class="sm-foot">
+              <span class="sm-flow">${esc(flowLabel)}</span>
+              <span class="sm-state">${stateHtml}</span>
+            </div>
+          </div>
+        </div>
+      </details>
+      <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${id}">
+        <span>Copy to continue</span><span class="tile-feedback">Copied</span>
+      </button>
+    </div>`;
 }
 
 function copyText(text) {
@@ -162,8 +162,7 @@ function render(snap) {
     : 0;
 
   document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
-  document.getElementById("nav-pipe-count").innerHTML = countHtml(pipelines.length);
-  document.getElementById("nav-src-count").innerHTML = countHtml(list.length);
+  document.getElementById("nav-src-count").innerHTML = countHtml(pipelines.length);
   document.getElementById("home-sub").textContent = snap.initialized
     ? "Data coverage and quality."
     : "First run — storage has not been initialized yet.";
@@ -203,29 +202,27 @@ function render(snap) {
     );
   }).join("");
 
-  document.getElementById("pipelines-list").innerHTML = pipelines.length
-    ? pipelines.map(renderPipelineCard).join("")
-    : '<div class="group-empty">No ingestion pipelines yet. Click a source in Data Sources to copy its onboarding prompt.</div>';
+  const connected = document.getElementById("connected-sources");
+  const expanded = new Set(Array.from(connected.querySelectorAll("details[open]"), el => el.dataset.pipeline));
+  connected.innerHTML = pipelines.map(p => renderPipelineCard(p, expanded.has(p.pipeline_id))).join("");
 
-  document.getElementById("sources-sub").textContent = "Click a data source to copy its AI agent import prompt.";
-
+  const picker = document.getElementById("add-source");
+  if (!snapshot) picker.open = !pipelines.length;
   const sourcesRoot = document.getElementById("sources-list");
   sourcesRoot.innerHTML = PRIMITIVES.map(prim => {
     const groupItems = list.filter(s => (s.group || "Message") === prim);
+    if (!groupItems.length) return "";
     const groupCountHtml = countHtml(groupItems.length) + (groupItems.length === 1 ? " source" : " sources");
-    const bodyHtml = groupItems.length
-      ? '<div class="src-grid">' + groupItems.map(src => {
-          const prompt = buildPrompt(src);
-          const title = esc(src.title || src.source);
-          return (
-            '<button class="src-tile" type="button" data-source="' + esc(src.source) + '" data-prompt="' + esc(prompt) + '" aria-label="Copy import prompt for ' + title + '">' +
-              renderSourceIcon(src) +
-              '<span class="tile-name">' + title + "</span>" +
-              '<span class="tile-feedback" aria-hidden="true">Copied</span>' +
-            "</button>"
-          );
-        }).join("") + "</div>"
-      : '<div class="group-empty">No ' + esc(prim.toLowerCase()) + " sources registered yet.</div>";
+    const tiles = groupItems.map(src => {
+      const title = esc(src.title || src.source);
+      return `
+        <button class="src-tile" type="button" data-source="${esc(src.source)}"
+                data-prompt="${esc(buildPrompt(src))}" aria-label="Copy new import prompt for ${title}">
+          ${renderSourceIcon(src)}
+          <span class="tile-name">${title}</span>
+          <span class="tile-feedback" aria-hidden="true">Copied</span>
+        </button>`;
+    }).join("");
 
     return (
       '<div class="src-group">' +
@@ -233,10 +230,10 @@ function render(snap) {
           '<span class="group-title">' + (PRIMITIVE_ICONS[prim] || "") + "<span>" + esc(prim) + "</span></span>" +
           '<span class="group-count">' + groupCountHtml + "</span>" +
         "</div>" +
-        bodyHtml +
+        '<div class="src-grid">' + tiles + "</div>" +
       "</div>"
     );
-  }).join("");
+  }).join("") || '<p class="page-sub">No data sources available.</p>';
 }
 
 const samples = samplePanel();
@@ -310,4 +307,5 @@ async function poll() {
 }
 
 document.documentElement.dataset.tab = tabFromHash();
+if (location.hash === "#pipelines") setTab("sources");
 poll();
