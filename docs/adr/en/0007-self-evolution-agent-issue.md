@@ -4,28 +4,28 @@
 
 ## Context
 
-Data sources change, formats shift, and processing slows down. Humans cannot keep up with finding problems. Agents hit problems first during ingestion and use, and know the situation best.
+Data sources change, formats shift, and edge cases appear first during real agent-driven ingestion and retrieval. Humans cannot keep up with diagnosing every failure manually.
 
 ## Decision
 
-The system is self-evolving. Whenever an agent hits any problem or hears a user complain, it proactively suggests creating an issue; once the user agrees, the agent creates it automatically instead of changing code directly.
+Self-evolution rules are injected into the external agent's context (via skill instructions) rather than coupling Core ([ADR-0006](0006-core-extension-boundary.md)) to an issue tracker. Whenever the agent hits a problem or hears a user complaint, it suggests creating an issue; once the user agrees, the agent files or appends to it instead of modifying code directly.
 
 | Problem type | Examples |
 |---|---|
-| Data problem | missing fields, parse errors, duplicate data |
-| Extension failure | an extension enters `failed` |
-| Format change | an unknown format or field |
-| Performance defect | slow sync, search timeouts, high resource usage |
-| Missing capability | a data source or view is missing |
-| User complaint | the user expresses frustration, e.g. "why can't it find this again" or "this is too slow"; quote the original words |
+| Data problem | missing fields, parse errors, unexpected duplicates |
+| Extension failure | an ingestion flow enters `failed` ([ADR-0004](0004-agentic-ingestion-state-machine.md)) |
+| Format change | an unknown archive layout or message field |
+| Performance defect | slow import, search timeout, excessive resource use |
+| Missing capability | an unsupported data source or view |
+| User complaint | user expresses frustration; quote the original words |
 
-## An Issue Must Include
+## Required Issue Fields
 
 | Item | Description |
 |---|---|
-| Type | one of the types above |
-| Symptom | what happened and what was expected |
-| Sample | a sanitized sample that reproduces the problem |
-| Scope | which extension and version, and which data is affected |
+| Type | one of the categories above |
+| Symptom | what happened vs what was expected |
+| Sample | sanitized sample from `inspect` ([ADR-0004](0004-agentic-ingestion-state-machine.md)) |
+| Scope | extension name, version, and affected source data |
 
-When the same problem happens again, it is appended to the existing issue instead of creating a new one. Issues are created in the user's own repository by default.
+Recurring problems append to the existing issue instead of creating duplicates. Issues default to the user's own repository.

@@ -4,24 +4,21 @@
 
 ## Context
 
-Agents that use the data do not need to know the details of L0 and L1. The more tools exposed, the more likely an agent picks the wrong one, and the higher the maintenance cost.
+Agents consuming personal context should not couple to L0 or L1 storage internals ([ADR-0002](0002-layered-data-architecture.md)). Exposing too many overlapping tools hurts tool selection, while returning only snippets blocks high-fidelity inspection.
 
 ## Decision
 
-Agents use data only through views. Each view may declare the tools it exposes; v1 has exactly one: `View:search` exposes `search`.
+Agents consume data only through views. Each view declares its read-only tools; v1 ships `View:search` with two two-step tools: `search` and `get`.
 
-| View | Exposed tool | Stage |
+| View | Exposed tools | Stage |
 |---|---|---|
-| `View:search` | `search` | v1 |
+| `View:search` | `search`, `get` | v1 |
+| `View:entity` | internal view or lookup | later, on demand |
 | `View:health` | e.g. `health_metrics` | later, on demand |
-| `View:timeline` | e.g. `timeline` | later, on demand |
 
-Adding a tool means adding a view, backed by a real usage need.
+## `search` and `get`
 
-## search
-
-| Item | Description |
-|---|---|
-| Input | a query; optional filters: primitive type, time range, entity, source |
-| Output | stable ID, primitive type, time, source, snippet, references to L1 and L0 |
-| Read-only | never modifies data |
+| Tool | Input | Output |
+|---|---|---|
+| `search` | query; optional filters: primitive type, time range, entity, source | stable ID ([ADR-0001](0001-minimal-canonical-primitives.md)), primitive type, time, source, snippet |
+| `get` | stable ID; optional thread context size | full normalized record, surrounding thread context when applicable, and resolved binary stream or local cached file path ([ADR-0006](0006-core-extension-boundary.md)) |

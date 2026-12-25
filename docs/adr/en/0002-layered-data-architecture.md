@@ -12,30 +12,32 @@ Raw data is kept forever, normalized data can be rebuilt, and views are generate
 
 | Layer | Contents | Mutability |
 |---|---|---|
-| L0 Raw | the file as received (e.g. a WeChat export zip) or an external reference; only source and captured time are recorded | append-only |
-| L1 Normalized | the 4 primitives and parsed text, each pointing to L0 | rebuildable |
-| View | search index, entity merging, timelines, health metrics, etc. | added or dropped on demand |
+| L0 Raw | the file as received or an external reference with fingerprint and metadata snapshot; records source, captured time and lightweight metadata (e.g. covered time range) | append-only |
+| L1 Normalized | the 4 primitives ([ADR-0001](0001-minimal-canonical-primitives.md)), deduplicated by deterministic ID while accumulating L0 provenance refs | rebuildable |
+| View | search index, entity merging, timelines, health metrics, etc. | added, rebuilt or dropped on demand |
 
-Views are not a fixed layer but any number of derived views. Each view is generated from L1, declares its name, input and output structure, and can be created, rebuilt and dropped independently. `search` is backed by one of these views.
+Ongoing data does not use a separate live pipeline; it is appended to L0 as incremental entries. Full history packages and daily incremental packages share the same shape and record their covered time range in metadata so the next sync knows where to continue. Adjacent ranges may overlap roughly; routine syncs parse only new L0 entries and rely on deterministic ID deduplication in L1.
+
+Views are not a single fixed layer: any number of derived views may be generated from L1 or from other views, each declaring its own output structure and lifecycle.
 
 ## Examples
 
 ### WeChat
 
-The exported zip would be lost if not kept, so the zip itself goes into L0.
+The exported archive would be lost if not stored, so the archive itself goes into L0. Import a full history package once, then append daily incremental packages and continue from the covered time range in metadata.
 
 | Layer | What is stored |
 |---|---|
-| L0 Raw | the exported zip, as-is |
-| L1 Normalized | Message, Media, Entity |
+| L0 Raw | full history package and daily incremental packages, kept as-is, with covered time range in metadata |
+| L1 Normalized | `Message`, `Media`, `Entity` |
 | View | search index |
 
 ### Immich
 
-Originals already live in Immich, so no layer copies images; they are read from Immich when needed.
+Originals already live in Immich, so no layer copies images; binary content is resolved on demand ([ADR-0005](0005-minimal-agentic-consumption-search.md), [ADR-0006](0006-core-extension-boundary.md)).
 
 | Layer | What is stored |
 |---|---|
 | L0 Raw | reference, fingerprint, metadata snapshot |
-| L1 Normalized | Media, with people mapped to Entity |
+| L1 Normalized | `Media`, with people mapped to `Entity` |
 | View | search index |

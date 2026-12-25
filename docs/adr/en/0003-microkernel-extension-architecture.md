@@ -4,25 +4,21 @@
 
 ## Context
 
-Data sources and processing methods change quickly, and hard-coding them into the kernel is hard to maintain. But if extensions can define data structures freely, the system quickly gets out of control.
+Data sources and processing methods change quickly, and hard-coding them into the kernel is hard to maintain. If extensions define arbitrary nodes or bypass data contracts, the system quickly gets out of control.
 
 ## Decision
 
-Every data flow is an extension. The data model is defined by the kernel, and extensions cannot change it.
+Every data flow is an extension. Flows are free; nodes ([ADR-0002](0002-layered-data-architecture.md)) and primitives ([ADR-0001](0001-minimal-canonical-primitives.md)) are fixed.
 
-Flows are free; nodes are fixed.
-
-## Extensions: One Flow Each
+## Flow Graph
 
 | Extension | Input | Output |
 |---|---|---|
-| `wechat -> L0` | WeChat | exported zip |
-| `L0:wechat -> L1` | WeChat zip | Message, Media, Entity |
-| `L1 -> View:search` | all primitives | search index |
-| `L1:Document -> View:health` | medical reports | health metrics |
+| `wechat -> L0` | `source:wechat` | `L0:wechat` |
+| `L0:wechat -> L1` | `L0:wechat` | `L1` |
+| `L1 -> View:entity` | `L1` | `View:entity` |
+| `L1 -> View:search` | `L1` (and optional `View:*`) | `View:search` |
 
-Each extension declares only four things: name, input, output, version.
+Each extension declares four fields: `name`, `input`, `output`, `version`. Matching `output` to `input` forms a directed acyclic graph so downstream transforms and views run in topological order and recompute selectively when `version` changes.
 
-## Data Model
-
-Extensions read and write data only according to existing contracts: primitives in [ADR-0001](0001-minimal-canonical-primitives.md); L0, L1 and View in [ADR-0002](0002-layered-data-architecture.md).
+History imports and ongoing incremental syncs share the same flow graph: new L0 entries trigger incremental parsing and view updates, while extension `version` changes recompute affected downstream nodes.

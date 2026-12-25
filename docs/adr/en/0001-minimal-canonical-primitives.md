@@ -8,13 +8,15 @@ Personal data is spread across dozens of apps. Modeling per app makes schemas gr
 
 ## Decision
 
-Converge all data into 4 primitives, modeled by the nature of the information. Source-specific fields are kept in full in metadata.
+Converge all normalized data into 4 primitives, modeled by the nature of the information. Source-specific fields are preserved in full in `metadata`.
 
 | Primitive | Covers | Core attributes |
 |---|---|---|
 | `Message` | email, instant messaging, SMS | thread, sender, recipients, time, body, attachment refs |
 | `Document` | medical reports, scans, notes, web clips | title, text, structure, time |
 | `Media` | photos, audio, video | time, place, caption or transcript, external ref |
-| `Entity` | people, groups, organizations, places | name, aliases, cross-source accounts |
+| `Entity` | people, groups, organizations, places | name, aliases, single-source account |
 
-Shared by all primitives: ID, type, source, time, provenance ref, metadata.
+`Entity` records only single-source identity; cross-source entity merging belongs to derived views ([ADR-0002](0002-layered-data-architecture.md)).
+
+Shared by all primitives: deterministic `id`, `type`, `source`, `time` (optional when no event time applies, such as `Entity`), `provenance_refs` (one or more raw references), and `metadata`.

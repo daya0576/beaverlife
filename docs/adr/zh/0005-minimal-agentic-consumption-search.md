@@ -4,24 +4,21 @@
 
 ## 背景
 
-使用数据的 Agent 不需要了解 L0 和 L1 的细节。暴露的工具越多，Agent 越容易选错，维护成本也越高。
+消费数据的智能体不需要耦合 L0 和 L1 的存储细节（见 [ADR-0002](0002-layered-data-architecture.md)）。暴露重叠工具越多越容易选错；但如果只返回摘要片段，又无法查看完整上下文与原始文件。
 
 ## 决策
 
-Agent 只通过 View 使用数据。每个 View 可以声明自己暴露的工具，v1 只有一个：`View:search` 暴露 `search`。
+智能体只通过 View 使用数据。每个 View 声明自己暴露的只读工具；第一阶段仅由 `View:search` 暴露两步工具：`search` 与 `get`。
 
 | View | 暴露的工具 | 阶段 |
 |---|---|---|
-| `View:search` | `search` | v1 |
-| `View:health` | 如 `health_metrics` | 以后按需 |
-| `View:timeline` | 如 `timeline` | 以后按需 |
+| `View:search` | `search`、`get` | 第一阶段 |
+| `View:entity` | 供其他视图依赖或查询 | 后续按需 |
+| `View:health` | 如 `health_metrics` | 后续按需 |
 
-新增一个工具，就是新增一个 View，并且需要真实的使用需求。
+## `search` 与 `get`
 
-## search
-
-| 项 | 说明 |
-|---|---|
-| 输入 | 查询；可选过滤：原语类型、时间范围、实体、来源 |
-| 输出 | 稳定 ID、原语类型、时间、来源、片段、指向 L1 和 L0 的引用 |
-| 只读 | 不修改任何数据 |
+| 工具 | 输入 | 输出 |
+|---|---|---|
+| `search` | 查询词；可选过滤：原语类型、时间范围、实体、来源 | 稳定 ID（见 [ADR-0001](0001-minimal-canonical-primitives.md)）、原语类型、时间、来源、摘要片段 |
+| `get` | 稳定 ID；可选会话上下文条数 | 完整标准化记录、相邻会话上下文，以及由内核代拉的二进制流或本地缓存文件路径（见 [ADR-0006](0006-core-extension-boundary.md)） |
