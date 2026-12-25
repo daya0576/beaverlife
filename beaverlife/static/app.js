@@ -209,30 +209,15 @@ function render(snap) {
   const picker = document.getElementById("add-source");
   if (!snapshot) picker.open = !pipelines.length;
   const sourcesRoot = document.getElementById("sources-list");
-  sourcesRoot.innerHTML = PRIMITIVES.map(prim => {
-    const groupItems = list.filter(s => (s.group || "Message") === prim);
-    if (!groupItems.length) return "";
-    const groupCountHtml = countHtml(groupItems.length) + (groupItems.length === 1 ? " source" : " sources");
-    const tiles = groupItems.map(src => {
-      const title = esc(src.title || src.source);
-      return `
-        <button class="src-tile" type="button" data-source="${esc(src.source)}"
-                data-prompt="${esc(buildPrompt(src))}" aria-label="Copy new import prompt for ${title}">
-          ${renderSourceIcon(src)}
-          <span class="tile-name">${title}</span>
-          <span class="tile-feedback" aria-hidden="true">Copied</span>
-        </button>`;
-    }).join("");
-
-    return (
-      '<div class="src-group">' +
-        '<div class="group-head">' +
-          '<span class="group-title">' + (PRIMITIVE_ICONS[prim] || "") + "<span>" + esc(prim) + "</span></span>" +
-          '<span class="group-count">' + groupCountHtml + "</span>" +
-        "</div>" +
-        '<div class="src-grid">' + tiles + "</div>" +
-      "</div>"
-    );
+  sourcesRoot.innerHTML = list.map(src => {
+    const title = esc(src.title || src.source);
+    return `
+      <button class="src-tile" type="button" data-source="${esc(src.source)}"
+              data-prompt="${esc(buildPrompt(src))}" aria-label="Copy new import prompt for ${title}">
+        ${renderSourceIcon(src)}
+        <span class="tile-name">${title}</span>
+        <span class="tile-feedback" aria-hidden="true">Copied</span>
+      </button>`;
   }).join("") || '<p class="page-sub">No data sources available.</p>';
 }
 
