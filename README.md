@@ -14,12 +14,6 @@ Personal data as context for AI agents.
 | 0006 | [Core 边界](docs/adr/zh/0006-core-extension-boundary.md) | [Core Boundary](docs/adr/en/0006-core-extension-boundary.md) | Draft |
 | 0007 | [自我进化](docs/adr/zh/0007-self-evolution-agent-issue.md) | [Self-Evolution](docs/adr/en/0007-self-evolution-agent-issue.md) | Draft |
 
-## HTML Preview
-
-![preview](docs/assets/preview.png)
-
-The repository is private, so GitHub Pages is not available. Clone and open `docs/site/index.html` in a browser.
-
 ## Build
 
 After editing any ADR, regenerate the page:
