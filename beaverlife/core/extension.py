@@ -137,6 +137,7 @@ class SourceContext:
         self,
         data: bytes,
         *,
+        identity_key: str | None = None,
         filename: str | None = None,
         mime_type: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -144,6 +145,7 @@ class SourceContext:
         record, _ = self._store.put_l0_bytes(
             self.source,
             data,
+            identity_key=identity_key,
             filename=filename,
             mime_type=mime_type,
             metadata=metadata,

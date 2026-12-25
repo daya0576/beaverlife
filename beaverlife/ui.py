@@ -279,7 +279,10 @@ def render_welcome_markdown(
             "",
             "```bash",
             f"{cli_cmd} pipelines --source {src_id}",
-            f"{cli_cmd} start {src_id}" + (" [-p mode=history|live]" if src_id == "wechat" else ""),
+            f"{cli_cmd} start {src_id}" + {
+                "wechat": " [-p mode=history|live]",
+                "rss": " -p url=<public-https-feed>",
+            }.get(src_id, ""),
             f"{cli_cmd} status <pipeline_id>",
             f"{cli_cmd} act <pipeline_id> <action> [-p key=value]",
             f"{cli_cmd} inspect <pipeline_id>",

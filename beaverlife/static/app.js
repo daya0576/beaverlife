@@ -75,9 +75,7 @@ document.getElementById("app-main").addEventListener("click", e => {
 const SOURCE_PLATFORMS = {
   "apple-mail": [{ platform: "macOS", steps: ["ready", "capture"] }],
   imessage: [{ platform: "macOS", steps: ["ready", "capture"] }],
-  rss: [{ platform: "Web", steps: ["ready", "capture"], setup: {
-    label: "changchen.me", prompt: "Use the default changchen.me feed."
-  } }],
+  rss: [{ platform: "Web", steps: ["ready", "capture"] }],
   wechat: [
     {
       platform: "macOS",
@@ -102,6 +100,9 @@ function buildPrompt(src, option) {
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
+  }
+  if (src.source === "rss") {
+    return `Read ${url} and help me add RSS or Atom feeds. Ask for the public feed URLs if missing. Check existing RSS connections first. Start one new pipeline per new URL with -p url=... and import each by its pipeline ID.`;
   }
   const setup = option?.setup ? " " + option.setup.prompt : "";
   return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${setup} Keep existing pipelines separate.`;
@@ -255,10 +256,12 @@ function renderPipelineCard(pipe, source, expanded) {
   const steps = importSteps(pipe);
   const option = pipe.option || platformFor(pipe);
   const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
-  const summary = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
+  const feed = pipe.source === "rss" && source && pipe.title !== source.title ? pipe.title : "";
+  const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
+  const summary = [esc(feed), progress].filter(Boolean).join(" · ");
   const key = pipe.pipeline_id + ":" + (pipe.option?.platform || "");
   const open = expanded.get(key);
-  const title = esc(pipe.title || pipe.source);
+  const title = esc(feed ? source.title : pipe.title || pipe.source);
   return `
     <div class="source-row">
       <details data-pipeline="${esc(key)}" ${open ? "open" : ""}>
@@ -272,7 +275,7 @@ function renderPipelineCard(pipe, source, expanded) {
         </summary>
         ${renderImportDetails(pipe, steps)}
       </details>
-      ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
+      ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${esc(feed || pipe.title || pipe.source)}">
         <span>Copy to continue</span><span class="tile-feedback">Copied</span>
       </button>`}
     </div>`;

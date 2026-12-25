@@ -10,7 +10,6 @@ from beaverlife.core.extension import IngestionError, SourceContext
 from beaverlife.core.models import Document, L0Record
 from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform, html_text, timestamp
 
-DEFAULT_FEED = "https://changchen.me/atom.xml"
 MAX_BYTES = 16 * 1024 * 1024
 
 
@@ -30,21 +29,49 @@ class RssToL0(SnapshotSource):
     name = "rss -> L0"
     input = "source:rss"
     output = "L0:rss"
-    title = "RSS Blog"
+    version = "1.1.0"
+    title = "RSS"
     group = "Document"
-    description = "Archive published posts from a public RSS or Atom feed."
-    options = {"url": f"Public HTTPS feed (default: {DEFAULT_FEED})"}
-    hint = f"Run import to archive {DEFAULT_FEED}, or supply a public feed with -p url=..."
+    description = "Archive entries from public RSS or Atom feeds, one connection per URL."
+    options = {"url": "Public HTTPS feed URL, required on first import"}
+    hint = "Supply a feed URL with -p url=... on start or import. Start a separate pipeline for each feed."
+
+    def pipeline_title(self, state, data):
+        if not data.get("url"):
+            return self.title
+        parts = urlsplit(data["url"])
+        return parts.netloc + parts.path
 
     def _options(self, params):
         data = super()._options(params)
-        parts = urlsplit(data.get("url", DEFAULT_FEED))
+        if "url" not in data:
+            return data
+        parts = urlsplit(data["url"])
         if parts.scheme != "https" or not parts.hostname or parts.username is not None:
             raise IngestionError("Use a public HTTPS feed without credentials.")
         return data
 
+    def describe_state(self, state, data, ctx):
+        view = super().describe_state(state, data, ctx)
+        if data.get("url"):
+            if state == "ready":
+                view.hint = "Run import to archive this feed."
+            elif state == "done":
+                view.actions[0].params = {}
+        elif state == "done":
+            view.hint = "Bind the original archive URL once with sync -p url=..."
+        return view
+
+    def act(self, ctx, state, action, params):
+        url = ctx.data.get("url")
+        if state == "done" and url and params.get("url", url) != url:
+            raise IngestionError("Start a new RSS pipeline for a different URL.")
+        if not url and not params.get("url"):
+            raise IngestionError("A public HTTPS feed URL is required. Supply -p url=...")
+        return super().act(ctx, state, action, params)
+
     def capture(self, ctx: SourceContext) -> None:
-        url = ctx.data.get("url", DEFAULT_FEED)
+        url = ctx.data["url"]
         try:
             with urlopen(Request(url, headers={"User-Agent": "Beaverlife/1.0"}), timeout=30) as response:
                 raw = response.read(MAX_BYTES + 1)
@@ -54,10 +81,13 @@ class RssToL0(SnapshotSource):
             raise IngestionError("Feed exceeds the 16 MiB limit.")
         entries = _feed(raw)
         if not entries:
-            raise IngestionError("Feed contains no posts.")
-        ctx.data["stats"] = {"entries": len(entries)}
-        ctx.put_l0_bytes(raw, filename="feed.xml", mime_type="application/xml",
+            raise IngestionError("Feed contains no entries.")
+        digest = sha256(raw).hexdigest()
+        if ctx.data.get("stats", {}).get("digest") == digest:
+            return
+        ctx.put_l0_bytes(raw, filename="feed.xml", mime_type="application/xml", identity_key="url",
                          metadata={"archive_kind": "feed", "url": url})
+        ctx.data["stats"] = {"entries": len(entries), "digest": digest}
 
 
 class RssToL1(SnapshotTransform):

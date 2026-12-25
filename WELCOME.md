@@ -40,7 +40,12 @@ terminal may need Full Disk Access. Do not change permissions automatically.
 |---|---|---|
 | `imessage` | `~/Library/Messages/chat.db`, including SMS | `-p path=/path/to/chat.db` |
 | `apple-mail` | `~/Library/Mail` | `-p path=/path/to/mailbox` or one EMLX/EML file |
-| `rss` | `https://changchen.me/atom.xml` | `-p url=https://example.org/feed.xml` (public only) |
+| `rss` | No default; one connection per RSS or Atom feed | `-p url=https://example.org/feed.xml` (required on start or first import) |
+
+For multiple feeds, check `beaverlife pipelines --source rss` first. Run
+`beaverlife start rss -p url=<public-https-feed>` for each new URL, then use
+the returned pipeline ID for `import` and later `sync`. Do not reuse one
+pipeline for different feeds.
 
 Start a pipeline with `beaverlife start <source>`, run `beaverlife act <pipeline-id> import`,
 and later `beaverlife act <pipeline-id> sync` on demand. These are not background

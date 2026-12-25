@@ -106,11 +106,12 @@ def test_feed_validates_before_archiving_and_updates_by_guid(kernel):
         <link href="https://example.org/1"/><published>2026-12-22T02:19:41Z</published>
         <content type="html">&lt;p&gt;Revised&lt;/p&gt;</content></entry></feed>'''
     with patch("beaverlife.extensions.rss.urlopen", side_effect=map(BytesIO, [b"<html/>", rss, rss, atom])) as fetch:
-        assert kernel.act("rss", "import")["category"] == "failed"
+        url = "https://example.org/news.xml"
+        assert kernel.act("rss", "import", {"url": url})["category"] == "failed"
         assert kernel.store.count_l0("rss") == 0
         kernel.act("rss", "resume")
         assert kernel.act("rss", "import")["category"] == "idle"
-        assert fetch.call_args.args[0].full_url == "https://changchen.me/atom.xml"
+        assert fetch.call_args.args[0].full_url == url
         assert kernel.act("rss", "sync")["l0_count"] == 1
         assert kernel.act("rss", "sync")["l0_count"] == 2
     assert kernel.store.count_l1("rss") == 1
@@ -118,3 +119,47 @@ def test_feed_validates_before_archiving_and_updates_by_guid(kernel):
     assert item["structure"]["url"] == "https://example.org/1"
     assert item["text"] == "Revised"
     assert len(item["provenance_refs"]) == 2
+
+
+def test_independent_feed_connections_and_shared_xml(kernel):
+    raw = b"<rss><channel><item><guid>1</guid><title>Alert</title></item></channel></rss>"
+    urls = ["https://example.org/weather", "https://example.org/releases"]
+    with patch("beaverlife.extensions.rss.urlopen") as fetch:
+        first = kernel.start_pipeline("rss")["pipeline_id"]
+        assert kernel.act(first, "import")["category"] == "failed"
+        fetch.assert_not_called()
+        kernel.act(first, "resume")
+        fetch.side_effect = lambda *args, **kwargs: BytesIO(raw)
+        assert kernel.act(first, "import", {"url": urls[0]})["category"] == "idle"
+        second = kernel.start_pipeline("rss", {"url": urls[1]})["pipeline_id"]
+        assert kernel.act(second, "import")["category"] == "idle"
+        assert kernel.status(first)["title"] != kernel.status(second)["title"]
+        assert kernel.act(first, "sync")["l0_count"] == 1
+        assert kernel.act(second, "sync")["l0_count"] == 1
+        assert [c.args[0].full_url for c in fetch.call_args_list] == urls * 2
+        assert kernel.act(first, "sync", {"url": urls[1]})["category"] == "failed"
+        assert kernel.status(first)["data"]["url"] == urls[0]
+    archives = kernel.store.list_l0("rss")
+    assert len(archives) == 2
+    assert archives[0].blob_relpath == archives[1].blob_relpath
+    kernel.recompute(force=True)
+    hits = kernel.call_tool("search", source="rss", query="Alert")
+    assert len(hits) == 2
+    assert {kernel.call_tool("get", id=h["id"])["metadata"]["feed"] for h in hits} == set(urls)
+
+
+def test_bind_preexisting_unscoped_feed_without_reimport(kernel):
+    url = "https://example.org/updates"
+    raw = b"<rss><channel><item><guid>1</guid><title>Release</title></item></channel></rss>"
+    previous, _ = kernel.store.put_l0_bytes("rss", raw, metadata={"url": url})
+    target = kernel.start_pipeline("rss")["pipeline_id"]
+    row = kernel.store.get_pipeline(target)
+    row.l0_refs = [previous.ref]
+    row.state, row.category, row.data = "done", "idle", {"stats": {"entries": 1}}
+    kernel.store.save_pipeline(row)
+    with patch("beaverlife.extensions.rss.urlopen", return_value=BytesIO(raw)):
+        result = kernel.act(target, "sync", {"url": url})
+    assert result["category"] == "idle"
+    assert result["data"]["url"] == url
+    assert result["l0_refs"] == [previous.ref]
+    assert kernel.store.count_l0("rss") == 1

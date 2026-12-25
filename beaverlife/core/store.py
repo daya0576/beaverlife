@@ -357,16 +357,29 @@ class Store:
         source: str,
         data: bytes,
         *,
+        identity_key: str | None = None,
         filename: str | None = None,
         mime_type: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> tuple[L0Record, bool]:
-        fingerprint = hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(data).hexdigest()
+        fingerprint = digest
+        if identity_key is not None:
+            # Keep distinct provenance for identical bytes from different inputs.
+            identity = (metadata or {}).get(identity_key)
+            if not isinstance(identity, str) or not identity:
+                raise ValidationError("Missing L0 identity metadata")
+            # Reuse an existing unscoped archive from before the source used identities.
+            legacy = self.get_l0_by_fingerprint(source, digest)
+            if legacy is not None and legacy.metadata.get(identity_key) == identity:
+                return legacy, False
+            scope = json.dumps([identity_key, identity, digest], separators=(",", ":"))
+            fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         existing = self.get_l0_by_fingerprint(source, fingerprint)
         if existing is not None:
             return existing, False
 
-        relpath = f"{fingerprint[:2]}/{fingerprint}"
+        relpath = f"{digest[:2]}/{digest}"
         dest = self.l0_blobs_dir / relpath
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists():
