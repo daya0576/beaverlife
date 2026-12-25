@@ -262,203 +262,164 @@ def render_welcome_markdown(
 
 
 _HTML_TEMPLATE = """<!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Life Tracker</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2345c89e'/%3E%3Cpath d='M9 23.5A2.5 2.5 0 0 1 11.5 21H23M11.5 7H23v18H11.5A2.5 2.5 0 0 1 9 22.5v-13A2.5 2.5 0 0 1 11.5 7z' fill='none' stroke='%23062018' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23fafafa'/%3E%3C/svg%3E">
 <style>
 :root{
-  --bg:#0d1117;
-  --sidebar:#0a0e13;
-  --card:#11171f;
-  --inset:#0b1016;
-  --border:#1f2833;
-  --border-soft:#19202a;
-  --fg:#edf2f7;
-  --fg-muted:#8a95a5;
-  --fg-dim:#667282;
-  --nav-active:rgba(255,255,255,.07);
-  --nav-hover:rgba(255,255,255,.04);
-  --accent:#45c89e;
-  --accent-bar:#427a72;
-  --accent-bright:#68dec0;
-  --danger:#e06c65;
+  --bg:#fbfbfc;
+  --rail:#f4f4f6;
+  --surface:#ffffff;
+  --code-bg:#f4f5f7;
+  --border:#e4e5e9;
+  --border-soft:#ededf0;
+  --fg:#141518;
+  --muted:#63666f;
+  --dim:#8c909b;
+  --active-bg:#e8e9ee;
+  --hover-bg:#eceef2;
+  --ok:#16794c;
+  --err:#b42318;
 }
-html[data-theme="light"]{
-  --bg:#f6f8fa;
-  --sidebar:#ffffff;
-  --card:#ffffff;
-  --inset:#f3f5f8;
-  --border:#dfe5ec;
-  --border-soft:#eaeef3;
-  --fg:#111820;
-  --fg-muted:#576272;
-  --fg-dim:#788394;
-  --nav-active:#eef2f6;
-  --nav-hover:#f5f7fa;
-  --accent:#1b9e77;
-  --accent-bar:#5fa89b;
-  --accent-bright:#22b58b;
-  --danger:#c93b32;
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#111215;
+    --rail:#0d0e11;
+    --surface:#16181d;
+    --code-bg:#101216;
+    --border:#252830;
+    --border-soft:#1e2028;
+    --fg:#eceef2;
+    --muted:#9499a6;
+    --dim:#6b707d;
+    --active-bg:#20232b;
+    --hover-bg:#191c23;
+    --ok:#3fb984;
+    --err:#e56458;
+  }
 }
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg)}
-body{font:14.5px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg)}
+body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 
-.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
-.sidebar{background:var(--sidebar);border-right:1px solid var(--border);padding:22px 14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:sticky;top:0;height:100vh}
-.brand{display:flex;align-items:center;gap:11px;padding:4px 10px 22px}
-.brand-mark{width:26px;height:26px;border-radius:7px;background:var(--accent);color:#062018;display:grid;place-items:center;flex-shrink:0}
-.brand-name{font-size:15.5px;font-weight:600;letter-spacing:-.01em}
+.layout{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}
+.rail{background:var(--rail);border-right:1px solid var(--border);padding:26px 14px;display:flex;flex-direction:column;gap:22px}
+.title-lockup{padding:0 10px;display:flex;align-items:baseline;justify-content:space-between}
+.app-name{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.ver{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 
-.nav{display:flex;flex-direction:column;gap:4px}
-.nav-btn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;border:0;background:transparent;color:var(--fg-muted);font:14px/1.35 inherit;padding:9px 11px;border-radius:8px;cursor:pointer;text-align:left;transition:background .12s,color .12s}
-.nav-btn:hover{background:var(--nav-hover);color:var(--fg)}
-.nav-btn.active{background:var(--nav-active);color:var(--fg);font-weight:500}
-.nav-left{display:flex;align-items:center;gap:11px}
-.nav-count{font-size:11.5px;color:var(--fg-dim);font-variant-numeric:tabular-nums}
+.tabs{display:flex;flex-direction:column;gap:3px}
+.tab-btn{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:transparent;color:var(--muted);font:13.5px/1.4 inherit;padding:7px 10px;border-radius:6px;cursor:pointer;text-align:left}
+.tab-btn:hover{background:var(--hover-bg);color:var(--fg)}
+.tab-btn.active{background:var(--active-bg);color:var(--fg);font-weight:500}
+.tab-count{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 
-.side-foot{border-top:1px solid var(--border-soft);padding:13px 10px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--fg-dim);font-size:12px}
-.inst-pill{display:flex;align-items:center;gap:7px;min-width:0}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--fg-dim);flex-shrink:0}
-.dot.ok{background:var(--accent)}
-.theme-btn{border:0;background:transparent;color:var(--fg-muted);cursor:pointer;padding:5px;border-radius:6px;display:grid;place-items:center}
-.theme-btn:hover{background:var(--nav-hover);color:var(--fg)}
+.main{padding:34px 48px 72px;max-width:920px;width:100%}
+.page-head{margin-bottom:22px}
+.page-head h1{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+.page-sub{font-size:13px;color:var(--muted);margin:0}
 
-.content{padding:30px 44px 72px;max-width:1120px;width:100%}
-.eyebrow{font-size:13px;color:var(--fg-muted);margin:0 0 4px}
-.page-title{font:400 31px/1.22 Georgia,"Iowan Old Style","New York",ui-serif,serif;margin:0 0 24px;letter-spacing:-.01em}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:18px 20px}
+.panel + .panel{margin-top:14px}
+.sec-title{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:26px 0 10px}
 
-.card{background:var(--card);border:1px solid var(--border);border-radius:13px;padding:22px 24px}
-.card + .card{margin-top:16px}
-.section-head{display:flex;align-items:center;justify-content:space-between;margin:24px 0 10px}
-.section-label{font-size:11.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-muted)}
-.jump-link{border:0;background:none;padding:0;color:var(--fg-muted);font:13px/1.4 inherit;cursor:pointer}
-.jump-link:hover{color:var(--fg)}
+.kv{display:grid;grid-template-columns:108px minmax(0,1fr);row-gap:10px;column-gap:16px;align-items:baseline;font-size:13.5px}
+.kv-k{color:var(--muted)}
+.kv-v{min-width:0;overflow-wrap:anywhere}
+.ext-link{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--border)}
+.ext-link:hover{text-decoration-color:var(--fg)}
+.inline-code{background:var(--code-bg);border:1px solid var(--border-soft);padding:2px 7px;border-radius:4px}
+.row-between{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px}
+.text-btn{border:0;background:none;padding:0;color:var(--muted);font:13px/1.4 inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.text-btn:hover{color:var(--fg)}
 
-.meta-grid{display:grid;grid-template-columns:110px minmax(0,1fr);row-gap:12px;column-gap:16px;align-items:baseline;font-size:14px}
-.meta-key{font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--fg-muted)}
-.meta-val{min-width:0;overflow-wrap:anywhere}
-.repo-link{color:var(--fg);border-bottom:1px solid var(--border);padding-bottom:1px}
-.repo-link:hover{border-color:var(--accent);color:var(--accent)}
-.path-code{background:var(--inset);border:1px solid var(--border-soft);padding:3px 8px;border-radius:5px;color:var(--fg)}
-.uninit-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
-.muted{color:var(--fg-muted)}
+.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.metric{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:15px 17px}
+.metric-k{font-size:12px;color:var(--muted);margin-bottom:6px}
+.metric-v{font-size:24px;line-height:1.15;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 
-.stats-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-top:18px}
-.stat-top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap}
-.stat-heading{font-size:14.5px;font-weight:600;margin:0 0 6px}
-.big-num{font-size:32px;line-height:1.1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:0}
-.stat-sub{font-size:12.5px;color:var(--accent);margin:6px 0 0;font-variant-numeric:tabular-nums}
-.stat-sub.dim{color:var(--fg-muted)}
-.kpis{display:flex;gap:22px;font-variant-numeric:tabular-nums}
-.kpi-label{font-size:12px;color:var(--fg-muted);margin-bottom:3px}
-.kpi-val{font-size:15px;font-weight:600}
+.type-table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.type-table tr + tr td{border-top:1px solid var(--border-soft)}
+.type-table td{padding:10px 0}
+.type-name{font-weight:500;width:130px}
+.type-bar-cell{padding:10px 16px !important}
+.bar-track{height:5px;background:var(--code-bg);border-radius:3px;overflow:hidden}
+.bar-fill{height:100%;background:var(--fg);border-radius:3px;opacity:.72}
+.type-num{text-align:right;width:90px;color:var(--muted)}
 
-.bars{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;align-items:end;height:168px;padding:28px 6px 0;margin-top:14px;border-bottom:1px solid var(--border-soft)}
-.bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
-.bar-count{font-size:12px;color:var(--fg-muted);margin-bottom:7px;font-variant-numeric:tabular-nums}
-.bar-fill{width:100%;max-width:56px;border-radius:5px 5px 0 0;background:var(--accent-bar);min-height:4px;transition:height .25s}
-.bar-fill.peak{background:var(--accent-bright)}
-.bar-fill.zero{background:var(--border);min-height:3px}
-.bar-labels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;padding:10px 6px 0;text-align:center;font-size:12px;color:var(--fg-muted)}
+.src-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:4px}
+.src-title-wrap{display:flex;align-items:baseline;gap:8px}
+.src-title{font-size:15.5px;font-weight:600}
+.src-slug{font-size:12px;color:var(--dim)}
+.status{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.status.ok{color:var(--ok)}
+.status.active{color:var(--fg);font-weight:500}
+.status.err{color:var(--err)}
+.src-desc{margin:0 0 14px;color:var(--muted);font-size:13.5px}
 
-.src-mini-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
-.src-mini-list{display:flex;flex-direction:column}
-.src-mini-row{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:12px 0;border-top:1px solid var(--border-soft)}
-.src-mini-title{font-weight:600;font-size:14px}
-.src-mini-sub{font-size:12.5px;color:var(--fg-muted);margin-top:2px}
-.badge{font-size:12.5px;color:var(--fg-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.badge.ok{color:var(--accent)}
-.badge.active{color:var(--fg);font-weight:500}
-.badge.err{color:var(--danger)}
-
-.notice{background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;padding:13px 16px;margin-bottom:16px;font-size:13.5px;color:var(--fg-muted)}
-.src-top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:6px}
-.src-name{display:flex;align-items:baseline;gap:9px}
-.src-title{font-size:17px;font-weight:600}
-.src-id{font-size:12px;color:var(--fg-dim)}
-.src-desc{margin:0 0 16px;color:var(--fg-muted);font-size:14px}
-.prompt-box{display:flex;align-items:center;gap:12px;background:var(--inset);border:1px solid var(--border);padding:9px 10px 9px 14px;border-radius:8px}
-.prompt{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
-.copy-btn{flex-shrink:0;border:1px solid var(--border);background:var(--card);color:var(--fg);font:500 12.5px/1 inherit;padding:8px 14px;border-radius:6px;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
-.copy-btn:hover{border-color:var(--accent);color:var(--accent)}
-.copy-btn.copied{border-color:var(--accent);background:rgba(69,200,158,.12);color:var(--accent)}
+.prompt-row{display:flex;align-items:center;gap:10px;background:var(--code-bg);border:1px solid var(--border-soft);padding:8px 9px 8px 12px;border-radius:6px}
+.prompt-text{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
+.copy-btn{flex-shrink:0;border:1px solid var(--border);background:var(--surface);color:var(--fg);font:500 12px/1 inherit;padding:7px 12px;border-radius:5px;cursor:pointer}
+.copy-btn:hover{border-color:var(--fg)}
+.copy-btn.copied{border-color:var(--ok);color:var(--ok)}
 
 [hidden]{display:none !important}
-@media (max-width:860px){
-  .app{grid-template-columns:1fr}
-  .sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border);padding:14px 16px}
-  .brand{padding-bottom:12px}
-  .nav{flex-direction:row}
-  .nav-btn{width:auto}
-  .side-foot{margin-top:12px}
-  .content{padding:24px 18px 56px}
-  .stats-grid{grid-template-columns:1fr}
-  .meta-grid{grid-template-columns:1fr;row-gap:4px}
+@media (max-width:780px){
+  .layout{grid-template-columns:1fr}
+  .rail{border-right:0;border-bottom:1px solid var(--border);padding:14px 18px;gap:10px}
+  .tabs{flex-direction:row}
+  .tab-btn{width:auto;gap:8px}
+  .main{padding:24px 18px 56px}
+  .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kv{grid-template-columns:1fr;row-gap:3px}
 }
 </style>
 </head>
 <body>
-<div class="app">
-  <aside class="sidebar">
-    <div>
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        </span>
-        <span class="brand-name">Life Tracker</span>
-      </div>
-      <nav class="nav" aria-label="Primary">
-        <button class="nav-btn active" type="button" data-tab="home">
-          <span class="nav-left">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
-            <span>Home</span>
-          </span>
-        </button>
-        <button class="nav-btn" type="button" data-tab="sources">
-          <span class="nav-left">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
-            <span>Data Sources</span>
-          </span>
-          <span class="nav-count" id="nav-src-count"></span>
-        </button>
-      </nav>
+<div class="layout">
+  <aside class="rail">
+    <div class="title-lockup">
+      <span class="app-name">Life Tracker</span>
+      <span class="ver" id="ver-label"></span>
     </div>
-    <div class="side-foot">
-      <div class="inst-pill">
-        <span class="dot" id="foot-dot"></span>
-        <span id="foot-status"></span>
-      </div>
-      <button class="theme-btn" type="button" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    <nav class="tabs" aria-label="Navigation">
+      <button class="tab-btn active" type="button" data-tab="home">
+        <span>Home</span>
       </button>
-    </div>
+      <button class="tab-btn" type="button" data-tab="sources">
+        <span>Data Sources</span>
+        <span class="tab-count" id="nav-src-count"></span>
+      </button>
+    </nav>
   </aside>
 
-  <main class="content">
+  <main class="main">
     <section id="tab-home">
-      <p class="eyebrow" id="today-label"></p>
-      <h1 class="page-title">Home</h1>
+      <header class="page-head">
+        <h1>Home</h1>
+        <p class="page-sub" id="home-sub"></p>
+      </header>
 
-      <div class="card" id="overview-card"></div>
+      <div class="panel" id="overview-card"></div>
 
-      <div class="stats-grid">
-        <div class="card" id="stats-card"></div>
-        <div class="card" id="sources-summary-card"></div>
+      <h2 class="sec-title">Statistics</h2>
+      <div class="metric-grid" id="metrics-grid"></div>
+
+      <div class="panel" style="margin-top:12px;padding-top:10px;padding-bottom:10px">
+        <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
       </div>
     </section>
 
     <section id="tab-sources" hidden>
-      <p class="eyebrow" id="sources-eyebrow">Ingestion</p>
-      <h1 class="page-title">Data Sources</h1>
-      <div id="first-run-notice" class="notice" hidden>
-        First run: storage has not been initialized yet. Copy an instruction below into your local AI agent to select a storage directory and begin importing.
-      </div>
+      <header class="page-head">
+        <h1>Data Sources</h1>
+        <p class="page-sub" id="sources-sub"></p>
+      </header>
       <div id="sources-list"></div>
     </section>
   </main>
@@ -467,20 +428,6 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
-const THEME_KEY = "life-tracker-theme";
-
-try {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "light" || saved === "dark") {
-    document.documentElement.setAttribute("data-theme", saved);
-  }
-} catch (_) {}
-
-document.getElementById("theme-toggle").addEventListener("click", () => {
-  const cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", cur);
-  try { localStorage.setItem(THEME_KEY, cur); } catch (_) {}
-});
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -503,7 +450,7 @@ function setTab(tab) {
   const next = tab === "sources" ? "sources" : "home";
   document.getElementById("tab-home").hidden = next !== "home";
   document.getElementById("tab-sources").hidden = next !== "sources";
-  document.querySelectorAll(".nav-btn").forEach(btn => {
+  document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.tab === next);
   });
   const targetHash = "#" + next;
@@ -512,7 +459,7 @@ function setTab(tab) {
   }
 }
 
-document.querySelectorAll(".nav-btn").forEach(btn => {
+document.querySelectorAll(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 });
 window.addEventListener("hashchange", () => {
@@ -566,13 +513,6 @@ function copyText(text) {
 }
 
 function render(snap) {
-  const now = new Date();
-  document.getElementById("today-label").textContent = now.toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
-
   const list = Array.isArray(snap.sources) ? snap.sources : [];
   const totals = snap.totals || {};
   const byType = totals.l1_by_type || {};
@@ -580,105 +520,65 @@ function render(snap) {
     ? list.filter(s => s.l0_count > 0 || s.l1_count > 0).length
     : 0;
 
+  document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
   document.getElementById("nav-src-count").textContent = String(list.length);
-  const footDot = document.getElementById("foot-dot");
-  footDot.className = "dot" + (snap.initialized ? " ok" : "");
-  document.getElementById("foot-status").textContent =
-    (snap.initialized ? "Ready" : "First run") + " · v" + (snap.version || "0.1.0");
+  document.getElementById("home-sub").textContent = snap.initialized
+    ? "Personal context store overview."
+    : "First run — storage has not been initialized yet.";
 
   const repoUrl = snap.repo_url || "https://github.com/daya0576/beaverlife";
   const repoLabel = repoUrl.replace(/^https?:\\/\\//, "");
   const storageHtml = snap.initialized
-    ? '<code class="path-code">' + esc(snap.home) + "</code>"
-    : '<div class="uninit-row"><span class="muted">Not initialized yet</span><button class="jump-link" type="button" data-jump="sources">Set up in Data Sources &rarr;</button></div>';
+    ? '<code class="inline-code">' + esc(snap.home) + "</code>"
+    : '<div class="row-between"><span style="color:var(--muted)">Not initialized</span><button class="text-btn" type="button" data-jump="sources">Choose storage via Data Sources &rarr;</button></div>';
 
   document.getElementById("overview-card").innerHTML =
-    '<div class="meta-grid">' +
-      '<div class="meta-key">Repository</div>' +
-      '<div class="meta-val"><a class="repo-link" href="' + esc(repoUrl) + '" target="_blank" rel="noreferrer">' + esc(repoLabel) + " &nearr;</a></div>" +
-      '<div class="meta-key">Storage</div>' +
-      '<div class="meta-val">' + storageHtml + "</div>" +
+    '<div class="kv">' +
+      '<div class="kv-k">Repository</div>' +
+      '<div class="kv-v"><a class="ext-link" href="' + esc(repoUrl) + '" target="_blank" rel="noreferrer">' + esc(repoLabel) + "</a></div>" +
+      '<div class="kv-k">Storage</div>' +
+      '<div class="kv-v">' + storageHtml + "</div>" +
     "</div>";
 
-  const counts = PRIMITIVES.map(t => Number(byType[t] || 0));
-  const maxCount = Math.max(0, ...counts);
-  const barsHtml = PRIMITIVES.map((t, i) => {
-    const val = counts[i];
-    const h = maxCount > 0 ? Math.max(6, Math.round((val / maxCount) * 116)) : 3;
-    const cls = val === 0 ? "zero" : (val === maxCount ? "peak" : "");
+  document.getElementById("metrics-grid").innerHTML =
+    '<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">' + importedSources + " / " + list.length + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + fmtNum(totals.l0_archives) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + fmtNum(totals.l1_records) + "</div></div>";
+
+  const totalL1 = Math.max(0, Number(totals.l1_records || 0));
+  document.getElementById("type-table").innerHTML = PRIMITIVES.map(t => {
+    const val = Number(byType[t] || 0);
+    const pct = totalL1 > 0 ? Math.max(val > 0 ? 2 : 0, Math.round((val / totalL1) * 100)) : 0;
     return (
-      '<div class="bar-col">' +
-        '<span class="bar-count">' + fmtNum(val) + "</span>" +
-        '<div class="bar-fill ' + cls + '" style="height:' + h + 'px"></div>' +
-      "</div>"
+      "<tr>" +
+        '<td class="type-name">' + esc(t) + "</td>" +
+        '<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></td>' +
+        '<td class="type-num">' + fmtNum(val) + "</td>" +
+      "</tr>"
     );
   }).join("");
 
-  const subCls = importedSources > 0 ? "stat-sub" : "stat-sub dim";
-  const subText = snap.initialized
-    ? importedSources + " of " + list.length + (list.length === 1 ? " source" : " sources") + " imported"
-    : "First run · no data imported yet";
-
-  document.getElementById("stats-card").innerHTML =
-    '<div class="stat-top">' +
-      "<div>" +
-        '<p class="stat-heading">Normalized records</p>' +
-        '<p class="big-num">' + fmtNum(totals.l1_records) + "</p>" +
-        '<p class="' + subCls + '">' + esc(subText) + "</p>" +
-      "</div>" +
-      '<div class="kpis">' +
-        '<div><div class="kpi-label">Sources</div><div class="kpi-val">' + importedSources + " / " + list.length + "</div></div>" +
-        '<div><div class="kpi-label">Archives</div><div class="kpi-val">' + fmtNum(totals.l0_archives) + "</div></div>" +
-        '<div><div class="kpi-label">L0 Size</div><div class="kpi-val">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
-      "</div>" +
-    "</div>" +
-    '<div class="bars">' + barsHtml + "</div>" +
-    '<div class="bar-labels">' + PRIMITIVES.map(t => "<span>" + esc(t) + "</span>").join("") + "</div>";
-
-  const miniRows = list.length
-    ? list.map(src => {
-        const st = describeStatus(snap, src);
-        const detail = snap.initialized && src.l0_count > 0
-          ? fmtNum(src.l0_count) + (src.l0_count === 1 ? " archive · " : " archives · ") + fmtBytes(src.l0_bytes)
-          : (src.description || src.source);
-        return (
-          '<div class="src-mini-row">' +
-            "<div>" +
-              '<div class="src-mini-title">' + esc(src.title || src.source) + "</div>" +
-              '<div class="src-mini-sub">' + esc(detail) + "</div>" +
-            "</div>" +
-            '<span class="badge ' + st.cls + '">' + esc(st.text) + "</span>" +
-          "</div>"
-        );
-      }).join("")
-    : '<p class="muted">No sources registered.</p>';
-
-  document.getElementById("sources-summary-card").innerHTML =
-    '<div class="src-mini-head">' +
-      '<span class="stat-heading" style="margin:0">Sources</span>' +
-      '<button class="jump-link" type="button" data-jump="sources">Data Sources &rarr;</button>' +
-    "</div>" +
-    '<div class="src-mini-list">' + miniRows + "</div>";
-
-  document.getElementById("first-run-notice").hidden = Boolean(snap.initialized);
-  document.getElementById("sources-eyebrow").textContent = snap.initialized ? "Ingestion" : "First run · Ingestion";
+  document.getElementById("sources-sub").textContent = snap.initialized
+    ? "Copy a prompt into your local AI agent to guide ingestion."
+    : "First run: copy a prompt below into your local AI agent to pick a storage directory and start importing.";
 
   const sourcesRoot = document.getElementById("sources-list");
   sourcesRoot.innerHTML = list.map((src, idx) => {
     const st = describeStatus(snap, src);
     const prompt = buildPrompt(snap, src);
     return (
-      '<div class="card">' +
-        '<div class="src-top">' +
-          '<div class="src-name">' +
+      '<div class="panel">' +
+        '<div class="src-head">' +
+          '<div class="src-title-wrap">' +
             '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
-            '<code class="src-id">' + esc(src.source) + "</code>" +
+            '<code class="src-slug">' + esc(src.source) + "</code>" +
           "</div>" +
-          '<span class="badge ' + st.cls + '">' + esc(st.text) + "</span>" +
+          '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
         "</div>" +
         (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
-        '<div class="prompt-box">' +
-          '<code class="prompt" id="p-' + idx + '">' + esc(prompt) + "</code>" +
+        '<div class="prompt-row">' +
+          '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
           '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
         "</div>" +
       "</div>"
