@@ -124,13 +124,30 @@
     <section id="tab-connections">
       <header class="page-head">
         <h1>Connections</h1>
-        <p class="page-sub">Select a source to copy an import prompt, then paste it into your AI agent.</p>
+        <p class="page-sub">Select a source to preview the import steps and copy a prompt for your AI agent.</p>
       </header>
       <div id="connected-sources"></div>
       <details id="add-source" open>
         <summary>New connection</summary>
         <div id="sources-list"></div>
       </details>
+      <dialog id="connection-preview" aria-labelledby="preview-title" closedby="any">
+        <form method="dialog">
+          <header class="connection-heading">
+            <h2 id="preview-title"></h2>
+            <button class="close-preview" aria-label="Close" autofocus>&times;</button>
+          </header>
+        </form>
+        <h3>Import steps</h3>
+        <ol class="sm-steps" aria-label="Import steps"></ol>
+        <header class="connection-heading">
+          <h3>Prompt for your AI agent</h3>
+          <button class="continue-btn" type="button">
+            <span>Copy prompt</span><span class="tile-feedback">Copied</span>
+          </button>
+        </header>
+        <p id="preview-prompt"></p>
+      </dialog>
     </section>
 
     <section id="tab-flow">

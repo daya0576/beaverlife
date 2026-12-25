@@ -36,7 +36,10 @@ function tabFromHash() {
 
 function setTab(next) {
   const changed = document.documentElement.dataset.tab !== next;
-  if (changed) samples.close();
+  if (changed) {
+    samples.close();
+    preview.close();
+  }
   document.documentElement.dataset.tab = next;
   for (const button of document.querySelectorAll(".tab-btn")) {
     const active = button.dataset.tab === next;
@@ -73,30 +76,18 @@ document.getElementById("app-main").addEventListener("click", e => {
   }).catch(() => window.prompt("Copy this import prompt:", button.dataset.prompt));
 });
 
-const SOURCE_PLATFORMS = {
-  "apple-mail": [{ platform: "macOS" }],
-  imessage: [{ platform: "macOS" }],
-  immich: [{ platform: "Web" }],
-  rss: [{ platform: "Web" }],
-  wechat: [
-    {
-      platform: "macOS",
-      setup: {
-        label: "Live sync",
-        prompt: "Start with -p mode=live to sync new messages from WeChat for Mac. Skip the history import."
-      }
-    },
-    {
-      platform: "iOS",
-      setup: {
-        label: "History from iPhone backup",
-        prompt: "Start with -p mode=history to import chat history from an iPhone backup or exported archive. Stop after the history import without setting up live sync."
-      }
-    }
-  ]
+const WECHAT_SETUP = {
+  macOS: {
+    label: "Live sync",
+    prompt: "Start with -p mode=live to sync new messages from WeChat for Mac. Skip the history import."
+  },
+  iOS: {
+    label: "History from iPhone backup",
+    prompt: "Start with -p mode=history to import chat history from an iPhone backup or exported archive. Stop after the history import without setting up live sync."
+  }
 };
 
-function buildPrompt(src, option) {
+function buildPrompt(src, setup) {
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
@@ -110,24 +101,24 @@ function buildPrompt(src, option) {
   if (src.source === "apple-mail") {
     return `Read ${url} and help me connect Apple Mail as one local library. Check existing imports first to avoid duplicates. Confirm access and scope with me before importing.`;
   }
-  const setup = option?.setup ? " " + option.setup.prompt : "";
-  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${setup} Keep existing pipelines separate.`;
+  const instructions = setup ? " " + setup.prompt : "";
+  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${instructions} Keep existing pipelines separate.`;
 }
 
 function renderSourcePicker(list) {
   const groups = new Map();
   for (const src of list) {
-    const options = SOURCE_PLATFORMS[src.source] || [{ platform: "Other" }];
-    for (const option of options) {
-      const { platform, setup } = option;
+    for (const path of src.previews) {
+      const platform = path.platform || "Other";
+      const setup = src.source === "wechat" && WECHAT_SETUP[platform];
       if (!groups.has(platform)) groups.set(platform, []);
       const title = esc(src.title || src.source);
       groups.get(platform).push(`
         <button class="src-tile" type="button" data-source="${esc(src.source)}"
-                data-prompt="${esc(buildPrompt(src, option))}" aria-label="Copy import prompt for ${title} on ${esc(platform)}">
+                data-platform="${esc(path.platform)}" aria-haspopup="dialog"
+                aria-label="Preview import for ${title} on ${esc(platform)}">
           ${renderSourceIcon(src)}
           <span class="tile-name">${title}${setup ? `<span class="src-stats">${esc(setup.label)}</span>` : ""}</span>
-          <span class="tile-feedback" aria-hidden="true">Copied</span>
         </button>`);
     }
   }
@@ -137,6 +128,25 @@ function renderSourcePicker(list) {
       ${tiles.join("")}
     </section>`).join("") || '<p class="page-sub">No sources available.</p>';
 }
+
+const preview = document.getElementById("connection-preview");
+document.getElementById("sources-list").addEventListener("click", event => {
+  const tile = event.target.closest(".src-tile");
+  if (!tile) return;
+  const src = catalog.sources.find(s => s.source === tile.dataset.source);
+  const path = src.previews.find(p => p.platform === tile.dataset.platform);
+  const setup = src.source === "wechat" && WECHAT_SETUP[path.platform];
+  const prompt = buildPrompt(src, setup);
+  preview.querySelector("h2").innerHTML = `
+    ${renderSourceIcon(src)} ${esc(src.title || src.source)}
+    <span class="platform-tag">${esc(path.platform || "Other")}</span>`;
+  preview.querySelector(".sm-steps").innerHTML = renderSteps(path.steps);
+  preview.querySelector("#preview-prompt").textContent = prompt;
+  const copy = preview.querySelector(".continue-btn");
+  copy.dataset.prompt = prompt;
+  copy.classList.remove("copied");
+  preview.showModal();
+});
 
 function importSummary(pipe, source) {
   const parts = [];
@@ -181,10 +191,8 @@ function continueButton(pipe) {
   </button>`;
 }
 
-function renderImportDetails(pipe, showAction) {
-  const steps = pipe.steps || [];
-  const next = pipe.next_step;
-  const items = steps.map((step, i) => {
+function renderSteps(steps) {
+  return steps.map((step, i) => {
     const status = step.status || "pending";
     const current = status === "waiting" || status === "running" || status === "failed";
     const badge = status === "done" ? "✓" : status === "failed" ? "!" : i + 1;
@@ -194,12 +202,16 @@ function renderImportDetails(pipe, showAction) {
         <span>${esc(step.label || `Step ${i + 1}`)}</span>
       </li>`;
   }).join("");
+}
+
+function renderImportDetails(pipe, showAction) {
+  const next = pipe.next_step;
   return `
     <header class="connection-heading">
       <h3>Import progress</h3>
       ${showAction ? continueButton(pipe) : ""}
     </header>
-    <ol class="sm-steps" aria-label="Import progress">${items}</ol>
+    <ol class="sm-steps" aria-label="Import progress">${renderSteps(pipe.steps || [])}</ol>
     ${next ? `<p class="next-step"><strong>Next step:</strong> ${esc(next)}</p>` : ""}`;
 }
 
@@ -332,11 +344,16 @@ function copyText(text) {
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
     ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    ok ? resolve() : reject(new Error("Copy failed"));
+    // Outside a modal, the rest of the document is inert and cannot be selected.
+    const focused = document.activeElement;
+    (preview.open ? preview : document.body).appendChild(ta);
+    try {
+      ta.select();
+      document.execCommand("copy") ? resolve() : reject(new Error("Copy failed"));
+    } finally {
+      ta.remove();
+      focused?.focus({ preventScroll: true });
+    }
   });
 }
 

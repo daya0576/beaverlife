@@ -338,6 +338,22 @@ def render_welcome_markdown(
     return "\n".join(lines)
 
 
+def _connection_previews() -> dict[str, list[dict[str, Any]]]:
+    """Show fresh import paths, independent of any existing pipeline's progress."""
+    collector = _CatalogCollector()
+    register_builtin_extensions(collector)  # type: ignore[arg-type]
+    previews = {}
+    for name, ext in collector.sources.items():
+        paths = []
+        for spec in ext.connections_for(ext.initial_state, {}):
+            steps = [{"label": step.label} for step in spec.steps]
+            if spec.records_label:
+                steps.append({"label": spec.records_label})
+            paths.append({"platform": spec.platform, "steps": steps})
+        previews[name] = paths
+    return previews
+
+
 def create_ui_server(
     host: str = "127.0.0.1",
     port: int = 7780,
@@ -349,6 +365,7 @@ def create_ui_server(
     """Serve packaged files and read-only, same-origin APIs."""
     resolved_cli = cli_cmd or detect_cli_command(home)
     activity = ActivityCache()
+    previews = _connection_previews()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -436,6 +453,8 @@ def create_ui_server(
                     return
                 snap = build_snapshot(home, config_path=config_path, read_only=True)
                 if path == "/api/sources":
+                    for source in snap["sources"]:
+                        source["previews"] = previews[source["source"]]
                     if snap["initialized"]:
                         attach_live_days(Path(snap["home"]), snap["pipelines"], date.today())
                     for pipeline in snap["pipelines"]:

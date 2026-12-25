@@ -104,6 +104,12 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
                 self.assertEqual({s["group"] for s in api_first["sources"]}, {"Message", "Document", "Media"})
                 self.assertEqual(api_first["pipelines"], [])
+                previews = next(s["previews"] for s in api_first["sources"] if s["source"] == "wechat")
+                paths = {p["platform"]: [s["label"] for s in p["steps"]] for p in previews}
+                self.assertEqual(paths["iOS"][0], "iPhone backup")
+                self.assertEqual(paths["iOS"][-1], "Import chats (L1)")
+                self.assertEqual(paths["macOS"][0], "Desktop sign-in")
+                self.assertEqual(paths["macOS"][-1], "Merge messages (L1)")
                 self.assertTrue(all(not s["archives"] for s in api_first["sources"]))
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
@@ -147,6 +153,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 with urlopen(f"{base}/api/sources") as resp:
                     api_ready = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(api_ready["initialized"])
+                self.assertEqual(next(s["previews"] for s in api_ready["sources"] if s["source"] == "wechat"), previews)
                 self.assertEqual(Path(api_ready["home"]), ssd_data.resolve())
                 self.assertEqual([p["pipeline_id"] for p in api_ready["pipelines"]], ["wechat-1"])
 
