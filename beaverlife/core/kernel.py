@@ -453,11 +453,16 @@ class Kernel:
         return actions
 
     def _project_pipeline(self, ext: SourceExtension, row: PipelineRow) -> dict[str, Any]:
-        l0_bytes = 0
+        archives: dict[str, dict[str, int]] = {}
         for ref in row.l0_refs:
             rec = self.store.get_l0(ref)
-            if rec is not None and rec.size_bytes:
-                l0_bytes += int(rec.size_bytes)
+            if rec is None:
+                continue
+            kind = str(rec.metadata.get("archive_kind") or "")
+            group = archives.setdefault(kind, {"count": 0, "bytes": 0})
+            group["count"] += 1
+            group["bytes"] += rec.size_bytes or 0
+        l0_bytes = sum(group["bytes"] for group in archives.values())
         has_data = len(row.l0_refs) > 0
 
         if row.category == "failed":
@@ -491,6 +496,7 @@ class Kernel:
                 "l0_refs": list(row.l0_refs),
                 "l0_count": len(row.l0_refs),
                 "l0_bytes": l0_bytes,
+                "archives": archives,
                 "pipeline": self._source_flow(row.source),
                 "created_at": row.created_at,
                 "updated_at": row.updated_at,
@@ -525,6 +531,7 @@ class Kernel:
             "l0_refs": list(row.l0_refs),
             "l0_count": len(row.l0_refs),
             "l0_bytes": l0_bytes,
+            "archives": archives,
             "pipeline": self._source_flow(row.source),
             "created_at": row.created_at,
             "updated_at": row.updated_at,

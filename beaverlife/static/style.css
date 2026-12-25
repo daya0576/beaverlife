@@ -97,7 +97,6 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .flow-lane h2{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:.04em;margin:0;text-align:center}
 .flow-stack{display:flex;flex:1;flex-direction:column;justify-content:center;gap:20px;text-align:center}
 .flow-node{position:relative;display:flex;min-width:0;align-items:center;gap:10px;padding:14px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px;text-align:left;font:inherit;color:var(--fg);cursor:pointer;box-shadow:0 2px 4px #00000006;overflow-wrap:anywhere}
-.flow-node.pending{border-style:dashed;box-shadow:none}
 .flow-node:hover,.flow-node:focus-visible,.flow-node[aria-pressed=true]{border-color:var(--ok)}
 .flow-node[aria-pressed=true]{background:color-mix(in srgb,var(--ok) 5%,var(--surface))}
 .flow-node strong,.flow-node>span>span{display:block}
@@ -105,9 +104,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .flow-node>span>span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .flow-node>svg,.flow-node .src-icon{flex:none;width:30px;height:30px;border-radius:7px}
 .flow-node>svg{padding:6px;background:var(--code-bg);color:var(--muted)}
-.flow-key,.flow-detail{font-size:12px;color:var(--muted);padding:12px 3%;border-top:1px solid var(--border-soft)}
-.flow-key::before{content:"";display:inline-block;vertical-align:middle;width:23px;border-top:1px dashed var(--dim);margin-right:8px}
-.flow-detail{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--code-bg);overflow-wrap:anywhere}
+.flow-detail{font-size:12px;color:var(--muted);padding:12px 3%;border-top:1px solid var(--border-soft);display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--code-bg);overflow-wrap:anywhere}
 .flow-detail strong{color:var(--fg);font-size:13px}
 @container (max-width:680px){
   .flow-graph{flex-direction:column;gap:46px;padding:20px 12px}
@@ -124,6 +121,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .source-row{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:9px;overflow-wrap:anywhere}
 .source-row + .source-row{margin-top:10px}
 .source-row summary{gap:14px;padding:18px 160px 18px 18px;min-height:80px;border-radius:9px}
+.source-row:not(:has(.continue-btn)) summary{padding-right:18px}
 .source-row summary:hover,#add-source summary:hover{background:var(--hover-bg)}
 .source-row summary::before{content:"";width:6px;height:6px;flex:none;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-right:4px}
 .source-row details[open] summary::before{transform:rotate(45deg)}

@@ -1,7 +1,7 @@
 import { esc, countHtml, fmtBytes } from "./format.js";
 import { activityCalendar } from "./heatmap.js";
 import { samplePanel } from "./samples.js";
-import { dataFlow } from "./flow.js";
+import { archivePlatform, dataFlow } from "./flow.js";
 
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
 const PRIMITIVE_ICONS = {
@@ -125,7 +125,8 @@ function renderSourcePicker(list) {
 
 function importSummary(pipe, source) {
   const parts = [];
-  if (source?.pipeline_count === 1 && source.l1_count > 0) {
+  // Source totals are attributable only when this row owns all its archives.
+  if (pipe.l0_count > 0 && pipe.l0_count === source?.l0_count && source.l1_count > 0) {
     parts.push(countHtml(source.l1_count) + (source.l1_count === 1 ? " record" : " records"));
   } else if (pipe.l0_count > 0) {
     parts.push(countHtml(pipe.l0_count) + (pipe.l0_count === 1 ? " archive" : " archives"));
@@ -145,8 +146,40 @@ function platformFor(pipe) {
   return SOURCE_PLATFORMS[pipe.source]?.find(item => item.steps.includes(current?.id));
 }
 
+// One persisted run may have imported history before starting desktop sync.
+function connectionRows(pipe) {
+  const current = platformFor(pipe);
+  const options = SOURCE_PLATFORMS[pipe.source];
+  if (!current || options.length < 2 || !pipe.archives) return [pipe];
+
+  const groups = new Map();
+  for (const [kind, stats] of Object.entries(pipe.archives)) {
+    const platform = archivePlatform(pipe.source, kind);
+    const option = options.find(item => item.platform === platform)
+      || options.find(item => item.steps.includes("await_import"));
+    if (!option) continue;
+    const group = groups.get(option) || { count: 0, bytes: 0 };
+    group.count += stats.count;
+    group.bytes += stats.bytes;
+    groups.set(option, group);
+  }
+  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0 });
+
+  return Array.from(groups, ([option, stats]) => {
+    const past = option !== current;
+    const steps = pipe.steps.filter(step => option.steps.includes(step.id));
+    return {
+      ...pipe, option, past,
+      l0_count: stats.count, l0_bytes: stats.bytes,
+      steps: past ? steps.map(step => ({ ...step, status: "done" })) : steps,
+      category: past ? "idle" : pipe.category,
+      state: past ? (option.platform === "macOS" ? "live_done" : "done") : pipe.state
+    };
+  });
+}
+
 function renderPipelineStatus(pipe) {
-  const option = platformFor(pipe);
+  const option = pipe.option || platformFor(pipe);
   const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
   let status = "";
   if (pipe.category === "failed") status = '<span class="err">Failed</span>';
@@ -161,8 +194,7 @@ const WECHAT_NEXT_STEPS = {
   await_import: "Import the exported archive to make your messages searchable.",
   await_desktop_login: "Sign in to WeChat on your Mac to set up live sync.",
   await_db_key: "Verify the database key locally to sync new messages from WeChat for Mac.",
-  await_sync: "Sync new messages from WeChat for Mac.",
-  done: "You can now set up live sync for new messages from WeChat for Mac."
+  await_sync: "Sync new messages from WeChat for Mac."
 };
 
 function renderImportDetails(pipe, steps) {
@@ -187,11 +219,13 @@ function renderImportDetails(pipe, steps) {
 
 function renderPipelineCard(pipe, source, expanded) {
   const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
-  const summary = importSummary(pipe, source);
+  const summary = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
+  const key = pipe.pipeline_id + ":" + (pipe.option?.platform || "");
+  const open = expanded.get(key) ?? pipe.category !== "idle";
   const title = esc(pipe.title || pipe.source);
   return `
     <div class="source-row">
-      <details data-pipeline="${esc(pipe.pipeline_id)}" ${expanded ? "open" : ""}>
+      <details data-pipeline="${esc(key)}" ${open ? "open" : ""}>
         <summary>
           ${renderSourceIcon(pipe)}
           <span class="src-meta">
@@ -202,9 +236,9 @@ function renderPipelineCard(pipe, source, expanded) {
         </summary>
         ${renderImportDetails(pipe, steps)}
       </details>
-      <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
+      ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
         <span>Copy to continue</span><span class="tile-feedback">Copied</span>
-      </button>
+      </button>`}
     </div>`;
 }
 
@@ -236,7 +270,6 @@ function render(snap) {
     : 0;
 
   document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
-  document.getElementById("nav-src-count").innerHTML = countHtml(pipelines.length);
   document.getElementById("home-sub").textContent = snap.initialized
     ? "Data coverage and quality."
     : "First run — storage has not been initialized yet.";
@@ -277,18 +310,20 @@ function render(snap) {
   }).join("");
 
   const connected = document.getElementById("connected-sources");
-  const expanded = new Set(Array.from(connected.querySelectorAll("details[open]"), el => el.dataset.pipeline));
+  const expanded = new Map(Array.from(connected.querySelectorAll("details"), el => [el.dataset.pipeline, el.open]));
   const sources = new Map(list.map(src => [src.source, src]));
-  connected.innerHTML = pipelines.map(p => renderPipelineCard(p, sources.get(p.source), expanded.has(p.pipeline_id))).join("");
+  const rows = pipelines.flatMap(connectionRows);
+  document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
+  connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
 
   const picker = document.getElementById("add-source");
   if (!snapshot) picker.open = !pipelines.length;
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
-  flow.update(list, pipelines, byType);
+  flow.update(list, byType);
 }
 
 const flow = dataFlow(document.getElementById("flow"), {
-  platformFor, renderSourceIcon, icons: PRIMITIVE_ICONS
+  renderSourceIcon, icons: PRIMITIVE_ICONS
 });
 const samples = samplePanel();
 const statsGrid = document.getElementById("stats-grid");

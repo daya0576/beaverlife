@@ -285,13 +285,15 @@ class Store:
         return int(row[0])
 
     def archive_summary(self, source: str) -> list[dict[str, Any]]:
-        """Count stored archives once, even when several runs reference the same file."""
+        """Summarize successfully processed archives once, regardless of run count."""
         rows = self._conn.execute(
             """
             SELECT json_extract(metadata_json, '$.archive_kind') AS kind,
                    COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes,
                    MAX(captured_at) AS latest
-            FROM l0_records WHERE source = ? GROUP BY kind ORDER BY MIN(seq)
+            FROM l0_records
+            WHERE source = ? AND ref IN (SELECT l0_ref FROM processed_l0_runs)
+            GROUP BY kind ORDER BY MIN(seq)
             """,
             (source,),
         )

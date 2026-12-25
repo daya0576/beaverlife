@@ -132,10 +132,12 @@ class UiAndFirstRunTest(unittest.TestCase):
                     self.assertEqual(p1["title"], "WeChat")
                     self.assertEqual(len(p1["steps"]), 5)
                     for i, kind in enumerate(("ios_backup", "json_sync", "json_sync")):
-                        kernel.store.put_l0_bytes(
+                        archive, _ = kernel.store.put_l0_bytes(
                             "wechat", bytes([i]), filename=f"archive-{i}",
                             metadata={"archive_kind": kind, "private_note": "not for the UI"},
                         )
+                        if i == 0:
+                            kernel.store.mark_l0_processed("wechat", archive.ref, "1")
                 finally:
                     kernel.close()
 
@@ -150,7 +152,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(html, html_ready)
                 archives = api_ready["sources"][0]["archives"]
                 self.assertEqual([(a["kind"], a["count"], a["bytes"]) for a in archives],
-                                 [("ios_backup", 1, 1), ("json_sync", 2, 2)])
+                                 [("ios_backup", 1, 1)])
                 self.assertEqual(set(archives[0]), {"kind", "count", "bytes", "latest"})
                 self.assertNotIn("data", api_ready["pipelines"][0])
                 self.assertIn("Live Sync", [step["label"] for step in api_ready["pipelines"][0]["steps"]])

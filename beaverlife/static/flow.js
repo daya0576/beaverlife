@@ -3,7 +3,7 @@ import { countHtml, esc, fmtBytes } from "./format.js";
 const recordNames = { Message: "Messages", Document: "Documents", Media: "Media", Entity: "Entities" };
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
-function archivePlatform(source, kind) {
+export function archivePlatform(source, kind) {
   if (source !== "wechat") return "";
   if (kind === "json_sync") return "macOS";
   if (kind === "ios_backup" || kind === "ios_manifest_zip") return "iOS";
@@ -15,7 +15,7 @@ function viewName(output) {
 }
 
 // The current setup step is not evidence of where earlier archives came from.
-function buildGraph(sources, pipelines, totals, { platformFor, renderSourceIcon, icons }) {
+function buildGraph(sources, totals, { renderSourceIcon, icons }) {
   const columns = [new Map(), new Map(), new Map()];
   const [raw, records] = columns;
   const views = new Map();
@@ -29,12 +29,7 @@ function buildGraph(sources, pipelines, totals, { platformFor, renderSourceIcon,
       if (archive.latest > feed.latest) feed.latest = archive.latest;
       feeds.set(platform, feed);
     }
-    for (const pipe of pipelines.filter(p => p.source === src.source)) {
-      const platform = platformFor(pipe)?.platform || "";
-      if (!feeds.has(platform) && (!pipe.l0_count || pipe.category !== "idle")) {
-        feeds.set(platform, { count: 0, failed: pipe.category === "failed" });
-      }
-    }
+    if (!feeds.size) continue;
     const inputs = [];
     for (const [platform, feed] of feeds) {
       const id = `raw:${src.source}:${platform}`;
@@ -44,9 +39,8 @@ function buildGraph(sources, pipelines, totals, { platformFor, renderSourceIcon,
       const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
       const latest = feed.latest ? ` · Last imported ${esc(feed.latest.slice(0, 10))}` : "";
       raw.set(id, {
-        title, icon: renderSourceIcon(src), pending: !feed.count, inputs: [],
-        note: feed.count ? count + size : (feed.failed ? "Import failed" : "Awaiting import"),
-        detail: feed.count ? count + size + latest : "No archives imported yet."
+        title, icon: renderSourceIcon(src), inputs: [],
+        note: count + size, detail: count + size + latest
       });
       inputs.push(id);
     }
@@ -151,10 +145,7 @@ export function dataFlow(root, options) {
     const detail = root.querySelector(".flow-detail");
     detail.hidden = !node;
     if (!node) return;
-    const names = keys => keys.map(key => {
-      const item = nodes.get(key);
-      return esc(item.title) + (item.pending ? " (pending)" : "");
-    }).join(", ");
+    const names = keys => keys.map(key => esc(nodes.get(key).title)).join(", ");
     detail.innerHTML = `<strong>${esc(node.title)}</strong>
       <span>${node.detail || node.breakdown.join(" · ")}</span>
       ${node.inputs.length ? `<span>From: ${names(node.inputs)}</span>` : ""}
@@ -170,8 +161,8 @@ export function dataFlow(root, options) {
     if (graph && e.key === "Escape") select(null);
   });
 
-  function update(sources, pipelines, totals) {
-    const columns = buildGraph(sources, pipelines, totals, options);
+  function update(sources, totals) {
+    const columns = buildGraph(sources, totals, options);
     const focused = document.activeElement?.dataset.node;
     observer.disconnect();
     nodes = new Map(columns.flatMap(column => [...column]));
@@ -179,25 +170,23 @@ export function dataFlow(root, options) {
     if (!nodes.size) {
       selected = null;
       graph = null;
-      root.innerHTML = '<div class="panel">No imports yet. <button class="text-btn" data-jump="connections">New connection →</button></div>';
+      root.innerHTML = '<div class="panel">No completed imports yet. <button class="text-btn" data-jump="connections">View connections →</button></div>';
       return;
     }
     const lanes = columns.map((column, i) => `
       <section class="flow-lane">
         <h2>${["Raw", "Records", "Views"][i] || "Views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
-          <button type="button" data-node="${esc(id)}" class="flow-node${node.pending ? " pending" : ""}">
+          <button type="button" data-node="${esc(id)}" class="flow-node">
             ${node.icon || ""}<span><strong>${esc(node.title)}</strong><span>${node.note}</span></span>
           </button>`).join("") || '<span class="page-sub">None yet</span>'}</div>
       </section>`).join("");
-    const pending = columns[1].size && Array.from(nodes.values()).some(node => node.pending);
     root.innerHTML = `<div class="flow-board"><div class="flow-graph">
       <svg aria-hidden="true">
         <marker id="flow-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
           <path d="M1 1 5 3 1 5" stroke-linejoin="round" stroke-width="1"/>
         </marker>
       </svg>${lanes}</div>
-      ${pending ? '<div class="flow-key">Dashed lines show pending imports</div>' : ""}
       <div class="flow-detail" aria-live="polite" hidden></div></div>`;
     graph = root.querySelector(".flow-graph");
     const svg = graph.querySelector("svg");
@@ -214,7 +203,6 @@ export function dataFlow(root, options) {
       for (const from of node.inputs) {
         const path = document.createElementNS(svg.namespaceURI, "path");
         path.setAttribute("marker-end", "url(#flow-arrow)");
-        if (nodes.get(from).pending) path.setAttribute("stroke-dasharray", "4 5");
         nodes.get(from).outputs.push(to);
         svg.append(path);
         links.push({ from, to, path });
