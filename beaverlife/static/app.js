@@ -159,12 +159,9 @@ function renderLiveDays(pipe) {
     const when = day.date + (day.time ? " " + day.time : "");
     const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + " new records" : "";
     const detail = esc(when + " · " + label + delta);
-    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}">
-      <time datetime="${esc(day.date)}">${esc(day.date.slice(5).replace("-", "/"))}</time>
-      <span aria-hidden="true">${mark}</span>
-    </span>`;
+    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}">${mark}</span>`;
   }).join("");
-  return `<span class="live-days"><span>Live</span>${days}</span>`;
+  return `<span class="live-days">${days}</span>`;
 }
 
 function renderImportDetails(pipe, steps) {
