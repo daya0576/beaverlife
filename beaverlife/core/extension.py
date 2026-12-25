@@ -58,6 +58,17 @@ class StepSpec:
 
 
 @dataclass(slots=True)
+class ConnectionSpec:
+    """One import path, with its own checkpoints and optional record output."""
+
+    platform: str
+    steps: tuple[StepSpec, ...]
+    records_label: str = ""
+    archive_kinds: tuple[str, ...] = ()
+    next_step: str = ""
+
+
+@dataclass(slots=True)
 class StateView:
     """Agent-facing projection of an extension's custom state."""
 
@@ -343,6 +354,9 @@ class SourceExtension(BaseExtension):
         """Return the ordered state machine step pipeline for this run."""
         return self.steps
 
+    def connections_for(self, state: str, data: Mapping[str, Any]) -> tuple[ConnectionSpec, ...]:
+        return (ConnectionSpec("", self.steps_for(state, data)),)
+
     def pipeline_title(self, state: str, data: Mapping[str, Any]) -> str:
         """Human-readable label for an individual pipeline run."""
         custom = data.get("pipeline_title")
@@ -392,6 +406,52 @@ class ViewExtension(BaseExtension):
         return tools
 
 
+def project_connections(ext: SourceExtension, pipe: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Project per-connection progress without changing the CLI's recovery state."""
+    data = pipe["data"]
+    state = data.get("_failed_step") or pipe.get("failed_from_state") or pipe["state"]
+    rows = []
+    for spec in ext.connections_for(state, data):
+        active = not spec.steps or any(step.matches(state) for step in spec.steps)
+        archives = [
+            stats for kind, stats in pipe["archives"].items()
+            if not spec.archive_kinds or kind in spec.archive_kinds
+        ]
+        if not active and not archives:
+            continue
+        count = sum(a["count"] for a in archives)
+        category = pipe["category"] if active else "idle"
+        failed_output = next((
+            stage["output"] for stage in pipe["pipeline"]
+            if category == "failed" and stage["name"] == pipe.get("error_stage")
+        ), "")
+        downstream_failed = failed_output == "L1" or failed_output.startswith("View:")
+        captured = category == "idle" or downstream_failed
+        steps = project_steps(
+            spec.steps, state if active else spec.steps[-1].id,
+            "idle" if captured else category, bool(count),
+        )
+        if spec.records_label:
+            status = "pending"
+            if failed_output == "L1":
+                status = "failed"
+            elif captured and count:
+                status = "done" if all(a["processed"] == a["count"] for a in archives) else "waiting"
+            steps.append({"label": spec.records_label, "status": status})
+        if failed_output.startswith("View:"):
+            steps.append({"label": "Update view", "status": "failed"})
+        rows.append({
+            "platform": spec.platform,
+            "past": not active,
+            "category": category,
+            "steps": steps,
+            "next_step": spec.next_step if category == "waiting" else "",
+            "l0_count": count,
+            "l0_bytes": sum(a["bytes"] for a in archives),
+        })
+    return rows
+
+
 def project_source_steps(
     ext: SourceExtension,
     *,
@@ -403,7 +463,14 @@ def project_source_steps(
 ) -> list[dict[str, str]]:
     """Project a SourceExtension's declared state machine pipeline into step statuses."""
     anchor = failed_from_state if (category == "failed" and failed_from_state) else state
-    steps = ext.steps_for(anchor, data or {})
+    if category == "failed" and data:
+        anchor = data.get("_failed_step", anchor)
+    return project_steps(ext.steps_for(anchor, data or {}), anchor, category, has_data)
+
+
+def project_steps(
+    steps: tuple[StepSpec, ...], anchor: str, category: str, has_data: bool
+) -> list[dict[str, str]]:
     if not steps:
         return []
     active_idx = 0

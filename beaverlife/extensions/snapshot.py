@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from beaverlife.core.extension import (
-    ActionSpec, IngestionError, SourceContext, SourceExtension, StateView, StepSpec,
+    ActionSpec, ConnectionSpec, IngestionError, SourceContext, SourceExtension, StateView,
     TransformContext, TransformExtension,
 )
 from beaverlife.core.models import L0Record, Primitive
@@ -17,7 +17,9 @@ from beaverlife.core.models import L0Record, Primitive
 class SnapshotSource(SourceExtension):
     version = "1.0.0"
     initial_state = "ready"
-    steps = (StepSpec("ready", "Choose input"), StepSpec("capture", "Archive", ("done",)))
+    platform: str
+    records_label: str
+    next_step: str
     options: dict[str, str] = {}
     hint = ""
 
@@ -36,9 +38,14 @@ class SnapshotSource(SourceExtension):
         options = {k: v for k, v in params.items() if k != "stats"}
         return self.initial_state, self._options(options)
 
+    def connections_for(self, state, data):
+        return (ConnectionSpec(self.platform, self.steps_for(state, data), self.records_label,
+                               next_step=self.next_step),)
+
     def describe_state(self, state, data, ctx):
-        if state == "capture":
-            return StateView("running", "Archiving", "Wait for the snapshot to finish.")
+        for step in self.steps[1:]:
+            if state == step.id:
+                return StateView("running", step.label, "Wait for the snapshot to finish.")
         if state == "done":
             return StateView("idle", "Imported", "Run sync to check for changes.", [
                 ActionSpec("sync", "Refresh this snapshot", self.options),
@@ -47,7 +54,6 @@ class SnapshotSource(SourceExtension):
 
     def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
         ctx.data.update(self._options(params))
-        ctx.transition("capture")
         try:
             self.capture(ctx)
         except PermissionError:

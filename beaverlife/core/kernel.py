@@ -21,6 +21,7 @@ from beaverlife.core.extension import (
     TransformExtension,
     ViewContext,
     ViewExtension,
+    project_connections,
     project_source_steps,
 )
 from beaverlife.core.models import (
@@ -546,7 +547,9 @@ class Kernel:
         row = self._create_pipeline_row(source, ext, params)
         return self._project_pipeline(ext, row)
 
-    def list_pipelines(self, source: str | None = None) -> list[dict[str, Any]]:
+    def list_pipelines(
+        self, source: str | None = None, *, include_connections: bool = False
+    ) -> list[dict[str, Any]]:
         if source is not None:
             self._require_source(source)
         out: list[dict[str, Any]] = []
@@ -554,7 +557,10 @@ class Kernel:
             ext = self._sources.get(row.source)
             if ext is None:
                 continue
-            out.append(self._project_pipeline(ext, row))
+            pipe = self._project_pipeline(ext, row)
+            if include_connections:
+                pipe["connections"] = project_connections(ext, pipe)
+            out.append(pipe)
         return out
 
     def list_sources(self) -> list[dict[str, Any]]:
@@ -629,7 +635,7 @@ class Kernel:
                     f"Pipeline {row.pipeline_id!r} is in 'failed' category; allowed recovery actions: {sorted(allowed)}"
                 )
             if action == "reset":
-                init_state, init_data = ext.new_pipeline(row.data)
+                init_state, init_data = ext.new_pipeline({k: v for k, v in row.data.items() if k != "_failed_step"})
                 row.state = init_state
                 row.data = init_data
                 ctx = self._make_source_ctx(source, row.data)
@@ -686,6 +692,9 @@ class Kernel:
             for ref in ctx.written_l0_refs:
                 if ref not in row.l0_refs:
                     row.l0_refs.append(ref)
+            # Resume from the safe action boundary, but show the checkpoint that failed.
+            if row.state != pre_state:
+                work_data["_failed_step"] = row.state
             self._record_failure(
                 row,
                 failed_from_state=pre_state,
@@ -780,6 +789,7 @@ class Kernel:
 
     @staticmethod
     def _clear_failure(row: PipelineRow) -> None:
+        row.data.pop("_failed_step", None)
         row.failed_from_state = None
         row.error_stage = None
         row.error_version = None

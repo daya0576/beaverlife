@@ -185,7 +185,7 @@ def build_snapshot(
                 "l1_by_type": kernel.store.count_l1_by_type(),
             },
             "sources": sources,
-            "pipelines": kernel.list_pipelines(),
+            "pipelines": kernel.list_pipelines(include_connections=read_only),
         }
     finally:
         kernel.close()

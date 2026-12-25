@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-from beaverlife.core.extension import IngestionError, SourceContext
+from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import Document, L0Record
 from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform, html_text, timestamp
 
@@ -31,10 +31,25 @@ class RssToL0(SnapshotSource):
     output = "L0:rss"
     version = "1.1.0"
     title = "RSS"
+    platform = "Web"
+    steps = (
+        StepSpec("ready", "Feed URL"),
+        StepSpec("fetch_feed", "Fetch feed"),
+        StepSpec("validate_feed", "Check entries"),
+        StepSpec("capture", "Save XML (L0)", ("done",)),
+    )
+    records_label = "Import articles (L1)"
+    next_step = "Provide a public RSS or Atom feed URL."
     group = "Document"
     description = "Archive entries from public RSS or Atom feeds, one connection per URL."
     options = {"url": "Public HTTPS feed URL, required on first import"}
     hint = "Supply a feed URL with -p url=... on start or import. Start a separate pipeline for each feed."
+
+    def connections_for(self, state, data):
+        connections = super().connections_for(state, data)
+        if data.get("url"):
+            connections[0].next_step = "Import the latest entries from this feed."
+        return connections
 
     def pipeline_title(self, state, data):
         if not data.get("url"):
@@ -72,6 +87,7 @@ class RssToL0(SnapshotSource):
 
     def capture(self, ctx: SourceContext) -> None:
         url = ctx.data["url"]
+        ctx.transition("fetch_feed")
         try:
             with urlopen(Request(url, headers={"User-Agent": "Beaverlife/1.0"}), timeout=30) as response:
                 raw = response.read(MAX_BYTES + 1)
@@ -79,12 +95,14 @@ class RssToL0(SnapshotSource):
             raise IngestionError("Feed download failed. Check the public URL and network.") from None
         if len(raw) > MAX_BYTES:
             raise IngestionError("Feed exceeds the 16 MiB limit.")
+        ctx.transition("validate_feed")
         entries = _feed(raw)
         if not entries:
             raise IngestionError("Feed contains no entries.")
         digest = sha256(raw).hexdigest()
         if ctx.data.get("stats", {}).get("digest") == digest:
             return
+        ctx.transition("capture")
         ctx.put_l0_bytes(raw, filename="feed.xml", mime_type="application/xml", identity_key="url",
                          metadata={"archive_kind": "feed", "url": url})
         ctx.data["stats"] = {"entries": len(entries), "digest": digest}

@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from beaverlife.core.extension import IngestionError, SourceContext
+from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import L0Record, Media, Message
 from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform, html_text, timestamp
 
@@ -63,12 +63,21 @@ class AppleMailToL0(SnapshotSource):
     input = "source:apple-mail"
     output = "L0:apple-mail"
     title = "Apple Mail"
+    platform = "macOS"
+    steps = (
+        StepSpec("ready", "Choose mailbox"),
+        StepSpec("scan_mail", "Scan for new mail"),
+        StepSpec("capture", "Save mail (L0)", ("done",)),
+    )
+    records_label = "Read mail & attachments (L1)"
+    next_step = "Choose a mailbox or use the local Mail library."
     description = "Archive local EMLX or EML messages and embedded MIME attachments."
     options = {"path": "Mail directory or message file (default: ~/Library/Mail)"}
     hint = "Confirm Mail access before running import. Limit scope with -p path=... for a mailbox or file."
 
     def capture(self, ctx: SourceContext) -> None:
         root = Path(ctx.data.get("path", "~/Library/Mail")).expanduser()
+        ctx.transition("scan_mail")
         known = set()
         for record in ctx.l0_records():
             with ZipFile(ctx.l0_blob_path(record)) as archive:
@@ -91,6 +100,7 @@ class AppleMailToL0(SnapshotSource):
             if scanned == 0:
                 raise IngestionError("No EMLX or EML files found. Check the Mail path and Full Disk Access.")
             if added:
+                ctx.transition("capture")
                 ctx.put_l0_file(bundle, mime_type="application/zip", metadata={"archive_kind": "mail"})
         ctx.data["stats"] = {"scanned": scanned, "added": added}
 

@@ -109,7 +109,9 @@ def test_feed_validates_before_archiving_and_updates_by_guid(kernel):
         url = "https://example.org/news.xml"
         assert kernel.act("rss", "import", {"url": url})["category"] == "failed"
         assert kernel.store.count_l0("rss") == 0
-        kernel.act("rss", "resume")
+        card, = kernel.list_pipelines("rss", include_connections=True)[0]["connections"]
+        assert [s["label"] for s in card["steps"] if s["status"] == "failed"] == ["Check entries"]
+        assert kernel.act("rss", "resume")["state"] == "ready"
         assert kernel.act("rss", "import")["category"] == "idle"
         assert fetch.call_args.args[0].full_url == url
         assert kernel.act("rss", "sync")["l0_count"] == 1

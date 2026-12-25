@@ -1,7 +1,7 @@
 import { esc, countHtml, fmtBytes } from "./format.js";
 import { activityCalendar } from "./heatmap.js";
 import { samplePanel } from "./samples.js";
-import { archivePlatform, dataFlow } from "./flow.js";
+import { dataFlow } from "./flow.js";
 
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
 const PRIMITIVE_ICONS = {
@@ -74,13 +74,12 @@ document.getElementById("app-main").addEventListener("click", e => {
 });
 
 const SOURCE_PLATFORMS = {
-  "apple-mail": [{ platform: "macOS", steps: ["ready", "capture"] }],
-  imessage: [{ platform: "macOS", steps: ["ready", "capture"] }],
-  rss: [{ platform: "Web", steps: ["ready", "capture"] }],
+  "apple-mail": [{ platform: "macOS" }],
+  imessage: [{ platform: "macOS" }],
+  rss: [{ platform: "Web" }],
   wechat: [
     {
       platform: "macOS",
-      steps: ["await_db_key", "await_sync"],
       setup: {
         label: "Live sync",
         prompt: "Start with -p mode=live to sync new messages from WeChat for Mac. Skip the history import."
@@ -88,7 +87,6 @@ const SOURCE_PLATFORMS = {
     },
     {
       platform: "iOS",
-      steps: ["await_iphone_backup", "await_zip_export", "await_import"],
       setup: {
         label: "History from iPhone backup",
         prompt: "Start with -p mode=history to import chat history from an iPhone backup or exported archive. Stop after the history import without setting up live sync."
@@ -145,97 +143,16 @@ function importSummary(pipe, source) {
   return parts.join(" · ");
 }
 
-function currentStep(pipe) {
-  const steps = pipe.steps || [];
-  return steps.find(step => ["waiting", "running", "failed"].includes(step.status))
-    || steps.findLast(step => step.status === "done");
-}
-
-function platformFor(pipe) {
-  const current = currentStep(pipe);
-  return SOURCE_PLATFORMS[pipe.source]?.find(item => item.steps.includes(current?.id));
-}
-
-// One persisted run may have imported history before starting desktop sync.
-function connectionRows(pipe) {
-  const current = platformFor(pipe);
-  const options = SOURCE_PLATFORMS[pipe.source];
-  if (!current || options.length < 2 || !pipe.archives) {
-    const processed = Object.values(pipe.archives || {}).reduce((n, a) => n + a.processed, 0);
-    return [{ ...pipe, processed }];
-  }
-
-  const groups = new Map();
-  for (const [kind, stats] of Object.entries(pipe.archives)) {
-    const platform = archivePlatform(pipe.source, kind);
-    const option = options.find(item => item.platform === platform)
-      || options.find(item => item.steps.includes("await_import"));
-    if (!option) continue;
-    const group = groups.get(option) || { count: 0, bytes: 0, processed: 0 };
-    group.processed += stats.processed;
-    group.count += stats.count;
-    group.bytes += stats.bytes;
-    groups.set(option, group);
-  }
-  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0, processed: 0 });
-
-  return Array.from(groups, ([option, stats]) => {
-    const past = option !== current;
-    const steps = pipe.steps.filter(step => option.steps.includes(step.id));
-    return {
-      ...pipe, option, past,
-      l0_count: stats.count, l0_bytes: stats.bytes, processed: stats.processed,
-      steps: past ? steps.map(step => ({ ...step, status: "done" })) : steps,
-      category: past ? "idle" : pipe.category,
-      state: past ? (option.platform === "macOS" ? "live_done" : "done") : pipe.state
-    };
-  });
-}
-
-function importSteps(pipe) {
-  const steps = [...(pipe.steps || [])];
-  const stages = pipe.pipeline || [];
-  if (!stages.some(stage => stage.output === "L1")) return steps;
-
-  // Source steps end at capture. Normalization commits separately, even on retry.
-  const failure = pipe.category === "failed" && !pipe.past
-    ? stages.find(stage => stage.name === pipe.error_stage)?.output : null;
-  const downstreamFailure = failure === "L1" || failure?.startsWith("View:");
-  const last = steps.at(-1);
-  const capture = ["await_import", "capture"].includes(last?.id) ? steps.pop() : null;
-  if (downstreamFailure && !capture && last?.status === "failed") {
-    steps[steps.length - 1] = { ...last, status: "done" };
-  }
-  const saved = pipe.l0_count > 0 && (pipe.category === "idle" || downstreamFailure);
-  const l0 = saved ? "done" : capture?.status === "done" ? "pending" : capture?.status || "pending";
-  let l1 = "pending";
-  if (failure === "L1") l1 = "failed";
-  else if (saved) l1 = pipe.processed === pipe.l0_count ? "done" : "waiting";
-  steps.push({ label: "Save archive (L0)", status: l0 }, { label: "Build records (L1)", status: l1 });
-  if (failure?.startsWith("View:")) steps.push({ label: "Update view", status: "failed" });
-  return steps;
-}
-
 function renderPipelineStatus(pipe, steps) {
   if (pipe.category === "failed") return '<span class="status err">Failed</span>';
   if (pipe.category === "running") return '<span class="status">Running</span>';
   if (pipe.category !== "idle") return "";
   if (steps.at(-1)?.status === "waiting") return '<span class="status">Awaiting processing</span>';
-  return `<span class="status ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+  return `<span class="status ok">${!pipe.past && pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
 }
 
-const WECHAT_NEXT_STEPS = {
-  await_iphone_backup: "Choose an iPhone backup or an existing WeChat archive.",
-  await_zip_export: "Export your WeChat history from the iPhone backup.",
-  await_import: "Import the exported archive to make your messages searchable.",
-  await_desktop_login: "Sign in to WeChat on your Mac to set up live sync.",
-  await_db_key: "Verify the database key locally to sync new messages from WeChat for Mac.",
-  await_sync: "Sync new messages from WeChat for Mac."
-};
-
 function renderImportDetails(pipe, steps) {
-  const next = pipe.source === "wechat" && ["waiting", "idle"].includes(pipe.category)
-    ? WECHAT_NEXT_STEPS[pipe.state] : pipe.category === "waiting" ? pipe.hint : "";
+  const next = pipe.next_step;
   const items = steps.map((step, i) => {
     const status = step.status || "pending";
     const current = status === "waiting" || status === "running" || status === "failed";
@@ -254,13 +171,12 @@ function renderImportDetails(pipe, steps) {
 }
 
 function renderPipelineCard(pipe, source, expanded) {
-  const steps = importSteps(pipe);
-  const option = pipe.option || platformFor(pipe);
-  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
+  const steps = pipe.steps || [];
+  const tag = pipe.platform ? `<span class="platform-tag">${esc(pipe.platform)}</span>` : "";
   const feed = pipe.source === "rss" && source && pipe.title !== source.title ? pipe.title : "";
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
   const summary = [esc(feed), progress].filter(Boolean).join(" · ");
-  const key = pipe.pipeline_id + ":" + (pipe.option?.platform || "");
+  const key = pipe.pipeline_id + ":" + (pipe.platform || "");
   const open = expanded.get(key);
   const title = esc(feed ? source.title : pipe.title || pipe.source);
   return `
@@ -352,7 +268,9 @@ function render(snap) {
   const connected = document.getElementById("connected-sources");
   const expanded = new Map(Array.from(connected.querySelectorAll("details"), el => [el.dataset.pipeline, el.open]));
   const sources = new Map(list.map(src => [src.source, src]));
-  const rows = pipelines.flatMap(connectionRows);
+  const rows = pipelines.flatMap(pipe =>
+    pipe.connections?.map(connection => ({ ...pipe, ...connection })) ?? [pipe]
+  );
   document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
   connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
 

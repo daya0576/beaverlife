@@ -19,6 +19,7 @@ import zipfile
 
 from beaverlife.core.extension import (
     ActionSpec,
+    ConnectionSpec,
     IngestionError,
     SourceContext,
     SourceExtension,
@@ -471,11 +472,44 @@ class WechatToL0(SourceExtension):
 
     steps = (
         StepSpec("await_iphone_backup", "iPhone Backup"),
-        StepSpec("await_zip_export", "Export Archive"),
+        StepSpec("await_zip_export", "Export Archive", ("exporting",)),
         StepSpec("await_import", "Import Archive", states=("await_import", "storing", "done")),
-        StepSpec("await_db_key", "Database Key", states=("await_desktop_login", "await_db_key")),
-        StepSpec("await_sync", "Live Sync", states=("await_sync", "syncing", "live_done")),
+        StepSpec("await_db_key", "Database Key", states=("await_desktop_login", "checking_client", "await_db_key")),
+        StepSpec("await_sync", "Live Sync", states=("await_sync", "syncing", "saving_sync", "live_done")),
     )
+
+    def connections_for(self, state, data):
+        history = (
+            self.steps[0],
+            self.steps[1],
+            StepSpec("await_import", "Save history (L0)", ("storing", "done")),
+        )
+        if state not in ("await_iphone_backup", "await_zip_export", "exporting") and not data.get("backup_path"):
+            history = history[2:]  # An existing archive bypasses backup and export.
+        live = (
+            StepSpec("await_desktop_login", "Desktop sign-in", ("checking_client",)),
+            StepSpec("await_db_key", "Database key"),
+            StepSpec("await_sync", "Sync messages", ("syncing",)),
+            StepSpec("saving_sync", "Save changes (L0)", ("live_done",)),
+        )
+        package = data.get("sync_package") or (state == "await_sync" and data.get("sync_path"))
+        if package and state in ("await_sync", "syncing", "saving_sync", "live_done"):
+            live = (StepSpec("await_sync", "Check sync package", ("syncing",)), live[-1])
+        elif data.get("encrypted") is False and state != "await_db_key":
+            live = (live[0], *live[2:])
+        next_step = {
+            "await_iphone_backup": "Choose an iPhone backup or an existing WeChat archive.",
+            "await_zip_export": "Export your WeChat history from the iPhone backup.",
+            "await_import": "Import the exported archive to make your messages searchable.",
+            "await_desktop_login": "Sign in to WeChat on your Mac to set up live sync.",
+            "await_db_key": "Verify the database key locally to sync new messages from WeChat for Mac.",
+            "await_sync": "Import the sync package." if package else "Sync new messages from WeChat for Mac.",
+        }.get(state, "")
+        return (
+            ConnectionSpec("iOS", history, "Import chats (L1)",
+                           ("ios_backup", "ios_manifest_zip", "json_export"), next_step),
+            ConnectionSpec("macOS", live, "Merge messages (L1)", ("json_sync",), next_step),
+        )
 
     def new_pipeline(self, params: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         init_data: dict[str, Any] = {}
@@ -580,6 +614,8 @@ class WechatToL0(SourceExtension):
                         ),
                     ],
                 )
+            case "exporting":
+                return StateView("running", "2/5", "Exporting the iPhone backup.", [])
             case "storing":
                 return StateView(
                     category="running",
@@ -623,6 +659,8 @@ class WechatToL0(SourceExtension):
                         ),
                     ],
                 )
+            case "checking_client":
+                return StateView("running", "4/5", "Checking desktop WeChat.", [])
             case "await_desktop_login":
                 return StateView(
                     category="waiting",
@@ -721,7 +759,7 @@ class WechatToL0(SourceExtension):
                         ),
                     ],
                 )
-            case "syncing":
+            case "syncing" | "saving_sync":
                 return StateView(
                     category="running",
                     progress="5/5",
@@ -794,11 +832,12 @@ class WechatToL0(SourceExtension):
                     raise IngestionError("No verified backup_path in state; run check_backup first")
                 raw_media_flag = str(params.get("include_media", "false")).strip().lower()
                 include_media = raw_media_flag in {"1", "true", "yes"}
-                ctx.transition("storing")
+                ctx.transition("exporting")
                 staged_zip = ctx.staging_dir / f"wechat_ios_{int(time.time())}.zip"
                 try:
                     export_ios_wechat_backup_to_zip(backup_path, staged_zip, include_media=include_media)
                     meta = validate_wechat_zip(staged_zip)
+                    ctx.transition("storing")
                     l0 = ctx.put_l0_file(staged_zip, mime_type="application/zip", metadata=meta)
                 finally:
                     if staged_zip.exists():
@@ -814,8 +853,8 @@ class WechatToL0(SourceExtension):
                         "import_zip requires a non-empty 'zip_path' parameter",
                         sample={"missing_param": "zip_path"},
                     )
-                meta = validate_wechat_zip(zip_path)
                 ctx.transition("storing")
+                meta = validate_wechat_zip(zip_path)
                 l0 = ctx.put_l0_file(zip_path, mime_type="application/zip", metadata=meta)
                 ctx.data["last_l0_ref"] = l0.ref
                 ctx.data["last_entry_count"] = meta["entry_count"]
@@ -836,7 +875,9 @@ class WechatToL0(SourceExtension):
                 | "live_done",
                 "check_client",
             ):
+                ctx.transition("checking_client")
                 cinfo = inspect_desktop_wechat_client(params.get("wechat_dir"))
+                ctx.data.pop("sync_package", None)
                 ctx.data.update(
                     wechat_root=cinfo.wechat_root,
                     message_dbs=cinfo.message_dbs,
@@ -862,12 +903,15 @@ class WechatToL0(SourceExtension):
                 | "live_done",
                 "skip_to_sync",
             ):
+                ctx.data["sync_package"] = True
                 maybe_sync = params.get("sync_path")
                 if isinstance(maybe_sync, str) and maybe_sync.strip():
                     ctx.data["sync_path"] = str(Path(maybe_sync).expanduser().resolve())
                 return "await_sync"
 
             case ("await_sync" | "live_done", "sync_desktop"):
+                ctx.data.pop("sync_package", None)
+                ctx.transition("checking_client")
                 wechat_dir = params.get("wechat_dir") or ctx.data.get("wechat_root")
                 cinfo = inspect_desktop_wechat_client(str(wechat_dir) if wechat_dir else None)
                 keys = parse_stored_db_keys(ctx.credentials.get("db_key") or "") if cinfo.encrypted else []
@@ -883,6 +927,7 @@ class WechatToL0(SourceExtension):
                         since_ts=since_ts,
                     )
                     meta = validate_live_sync_package(staged_json)
+                    ctx.transition("saving_sync")
                     l0 = ctx.put_l0_file(staged_json, mime_type="application/json", metadata=meta)
                 finally:
                     if staged_json.exists():
@@ -902,6 +947,8 @@ class WechatToL0(SourceExtension):
                 | "live_done",
                 "import_sync",
             ):
+                ctx.data["sync_package"] = True
+                ctx.transition("syncing")
                 sync_path = params.get("sync_path") or ctx.data.get("sync_path")
                 if not sync_path or not isinstance(sync_path, str):
                     raise IngestionError(
@@ -909,7 +956,7 @@ class WechatToL0(SourceExtension):
                         sample={"missing_param": "sync_path"},
                     )
                 meta = validate_live_sync_package(sync_path)
-                ctx.transition("syncing")
+                ctx.transition("saving_sync")
                 mime = "application/zip" if meta.get("sync_format") == "zip" else "application/json"
                 l0 = ctx.put_l0_file(sync_path, mime_type=mime, metadata=meta)
                 ctx.data["last_l0_ref"] = l0.ref

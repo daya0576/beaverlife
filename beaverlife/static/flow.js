@@ -3,7 +3,7 @@ import { countHtml, esc, fmtBytes } from "./format.js";
 const recordNames = { Message: "Messages", Document: "Documents", Media: "Media", Entity: "Entities" };
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
-export function archivePlatform(source, kind) {
+function archivePlatform(source, kind) {
   if (source === "apple-mail" || source === "imessage") return "macOS";
   if (source === "rss") return "Web";
   if (source !== "wechat") return "";

@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from beaverlife.core.extension import IngestionError, SourceContext
+from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import L0Record, Message
 from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform
 
@@ -46,12 +46,22 @@ class IMessageToL0(SnapshotSource):
     input = "source:imessage"
     output = "L0:imessage"
     title = "iMessage"
+    platform = "macOS"
+    steps = (
+        StepSpec("ready", "Messages access"),
+        StepSpec("check_database", "Check database"),
+        StepSpec("snapshot_db", "Copy database"),
+        StepSpec("capture", "Save snapshot (L0)", ("done",)),
+    )
+    records_label = "Read messages (L1)"
+    next_step = "Confirm access to Messages on this Mac."
     description = "Archive Messages history, including SMS and attachment metadata."
     options = {"path": "Optional path to chat.db (default: ~/Library/Messages/chat.db)"}
     hint = "Confirm local Messages access, then run import. Use -p path=... for a separate chat.db."
 
     def capture(self, ctx: SourceContext) -> None:
         path = Path(ctx.data.get("path", "~/Library/Messages/chat.db")).expanduser()
+        ctx.transition("check_database")
         if not path.is_file():
             raise IngestionError("chat.db not found. Check the path and Full Disk Access.")
         with TemporaryDirectory(dir=ctx.staging_dir) as tmp:
@@ -60,9 +70,11 @@ class IMessageToL0(SnapshotSource):
                 with _open(path) as db, closing(sqlite3.connect(snapshot)) as dest:
                     db.execute("SELECT guid, date, text, is_from_me, handle_id FROM message LIMIT 0")
                     db.execute("SELECT id FROM handle LIMIT 0")
+                    ctx.transition("snapshot_db")
                     db.backup(dest, pages=1024)
             except sqlite3.Error:
                 raise IngestionError("Cannot snapshot Messages. Check the database and Full Disk Access.") from None
+            ctx.transition("capture")
             ctx.put_l0_file(snapshot, mime_type="application/vnd.sqlite3",
                             metadata={"archive_kind": "chat_db"})
 

@@ -554,6 +554,10 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 live_s1 = kernel.act("wechat-1", "check_client", {"wechat_dir": str(root / "xwechat_files")})
                 self.assertEqual(live_s1["state"], "await_db_key")
                 self.assertEqual(live_s1["progress"], "4/5")
+                history, live = kernel.list_pipelines("wechat", include_connections=True)[0]["connections"]
+                self.assertEqual([s["status"] for s in history["steps"]], ["done", "done"])
+                self.assertEqual([s["label"] for s in live["steps"] if s["status"] == "waiting"], ["Database key"])
+                self.assertEqual(live["l0_count"], 0)
                 self.assertEqual(live_s1["archives"], {
                     "ios_manifest_zip": {"count": 1, "bytes": manifest_zip.stat().st_size, "processed": 1},
                 })
