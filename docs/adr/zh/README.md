@@ -15,3 +15,4 @@
 | [ADR-0005](0005-minimal-agentic-consumption-search.md) | Agentic 使用 |
 | [ADR-0006](0006-core-extension-boundary.md) | Core 边界 |
 | [ADR-0007](0007-self-evolution-agent-issue.md) | 自我进化 |
+| [ADR-0008](0008-static-web-ui.md) | 静态网页界面 |
