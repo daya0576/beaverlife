@@ -17,6 +17,7 @@ _LOCAL_DAY = """CASE WHEN time GLOB '*[Zz]' OR time GLOB '*[+-]??:??'
                      THEN date(time, 'localtime') ELSE date(time) END"""
 _DATED = "type IN ('Message', 'Document', 'Media') AND time IS NOT NULL"
 DailyCounts = dict[str, dict[str, dict[str, int]]]
+_ArchiveGroups = dict[str, dict[str, list[tuple[str, str | None, int]]]]
 
 
 def _revision(path: Path) -> tuple[int, int, int] | None:
@@ -35,6 +36,15 @@ class Statistics:
     daily: DailyCounts = field(default_factory=dict)
     calendar: DailyCounts = field(default_factory=dict)
 
+    def add(self, source: str, kind: str, day: str | None, count: int) -> None:
+        totals = self.totals.setdefault(source, {})
+        totals[kind] = totals.get(kind, 0) + count
+        if day and "0001-01-01" <= day <= "9999-12-31":
+            series = self.daily.setdefault(source, {}).setdefault(kind, {})
+            series[day] = series.get(day, 0) + count
+            if kind != "Entity":
+                self.calendar.setdefault(source, {})[kind] = series
+
 
 class ActivityCache:
     """Share one aggregate across requests; invalidate on DB or WAL writes."""
@@ -43,6 +53,7 @@ class ActivityCache:
         self._lock = Lock()
         self._key = None
         self._stats = Statistics()
+        self._groups: _ArchiveGroups = {}
 
     def get(self, home: Path) -> DailyCounts:
         return self.statistics(home).calendar
@@ -50,39 +61,38 @@ class ActivityCache:
     def statistics(self, home: Path, *, scope: tuple[str, frozenset[str]] | None = None) -> Statistics:
         db = home / "core.db"
         with self._lock:
-            key = (db, _revision(db), _revision(home / "core.db-wal"), scope)
+            key = (db, _revision(db), _revision(home / "core.db-wal"))
             if key[1] is None:
                 return Statistics()
-            if key == self._key:
+            if key != self._key:
+                self._load(db)
+                self._key = key
+            if scope is None:
                 return self._stats
 
+            source, refs = scope
             stats = Statistics()
-            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
-                conn.execute("PRAGMA temp_store=MEMORY")
-                where, args = "", ()
-                if scope is not None:
-                    source, refs = scope
-                    # A record may have several matching archive refs. Count it only once.
-                    where = """WHERE source = ? AND EXISTS (
-                        SELECT 1 FROM json_each(provenance_json)
-                        WHERE value IN (SELECT value FROM json_each(?))
-                    )"""
-                    args = (source, json.dumps(list(refs)))
-                for source, kind, day, count in conn.execute(
-                    f"SELECT source, type, {_LOCAL_DAY} AS day, count(*) "
-                    f"FROM l1_primitives {where} GROUP BY source, type, day", args,
-                ):
-                    totals = stats.totals.setdefault(source, {})
-                    totals[kind] = totals.get(kind, 0) + count
-                    if day and "0001-01-01" <= day <= "9999-12-31":
-                        series = stats.daily.setdefault(source, {}).setdefault(kind, {})
-                        series[day] = count
-                        # Dated entities contribute to the cards, not the activity calendar.
-                        if kind != "Entity":
-                            stats.calendar.setdefault(source, {})[kind] = series
-            self._key = key
-            self._stats = stats
+            for provenance, rows in self._groups.get(source, {}).items():
+                # Match a group once, even if several of its archives belong to this connection.
+                if not refs.isdisjoint(json.loads(provenance)):
+                    for kind, day, count in rows:
+                        stats.add(source, kind, day, count)
             return stats
+
+    def _load(self, db: Path) -> None:
+        # Keep counts per distinct archive set, never individual records or payloads.
+        groups: _ArchiveGroups = {}
+        stats = Statistics()
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.execute("PRAGMA temp_store=MEMORY")
+            for source, kind, day, provenance, count in conn.execute(
+                f"SELECT source, type, {_LOCAL_DAY} AS day, provenance_json, count(*) "
+                "FROM l1_primitives GROUP BY source, type, day, provenance_json"
+            ):
+                stats.add(source, kind, day, count)
+                groups.setdefault(source, {}).setdefault(provenance, []).append((kind, day, count))
+        self._stats = stats
+        self._groups = groups
 
 
 def day_filter(day: str) -> tuple[list[str], list[str]]:

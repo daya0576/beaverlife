@@ -365,7 +365,6 @@ def create_ui_server(
     """Serve packaged files and read-only, same-origin APIs."""
     resolved_cli = cli_cmd or detect_cli_command(home)
     activity = ActivityCache()
-    filtered_activity = ActivityCache()
     previews = _connection_previews()
 
     class Handler(BaseHTTPRequestHandler):
@@ -440,7 +439,7 @@ def create_ui_server(
                             with closing(Kernel(res.home, read_only=True)) as kernel:
                                 register_builtin_extensions(kernel)
                                 scope = kernel.connection_scope(query["pipeline"][0], query["platform"][0])
-                            stats = filtered_activity.statistics(res.home, scope=scope)
+                            stats = activity.statistics(res.home, scope=scope)
                         else:
                             raise ValidationError("Select one connection")
                         self._json({"today": date.today().isoformat(), "daily": stats.daily, "totals": stats.totals})

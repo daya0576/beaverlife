@@ -20,12 +20,13 @@ class ActivityTest(unittest.TestCase):
             store = Store(home)
             self.addCleanup(store.close)
             raw, _ = store.put_l0_bytes("demo", b"input", filename="demo.json")
+            other, _ = store.put_l0_bytes("demo", b"update", filename="update.json")
             refs = [raw.ref]
             stamp = "2024-02-29T23:30:00-07:00"
             local_day = datetime.fromisoformat(stamp).astimezone().date().isoformat()
             rows = [
                 Message("demo:1", "demo", stamp, "chat", "demo:a", provenance_refs=refs),
-                Message("demo:2", "demo", stamp, "chat", "demo:b", provenance_refs=refs),
+                Message("demo:2", "demo", stamp, "chat", "demo:b", provenance_refs=[raw.ref, other.ref]),
                 Document("demo:3", "demo", "2024-02-29", "Note", provenance_refs=refs),
                 Media("demo:4", "demo", "2025-01-01T23:59:59", "file:///photo", provenance_refs=refs),
                 Entity("demo:5", "demo", "Alice", "a", time=stamp, provenance_refs=refs),
@@ -43,9 +44,15 @@ class ActivityTest(unittest.TestCase):
             stats = cache.statistics(home)
             self.assertEqual(stats.totals["demo"], {"Message": 2, "Document": 2, "Media": 1, "Entity": 2})
             self.assertEqual(stats.daily["demo"], {**counts["demo"], "Entity": {local_day: 1}})
+            both = ("demo", frozenset([raw.ref, other.ref]))
+            self.assertEqual(cache.statistics(home, scope=both), stats)
+            only_update = cache.statistics(home, scope=("demo", frozenset([other.ref])))
+            self.assertEqual(only_update.daily, {"demo": {"Message": {local_day: 1}}})
+            self.assertIs(cache.get(home), counts)
             store.put_l1(Document("demo:3", "demo", "2025-12-31", "Note", provenance_refs=refs),
                          extension_name="demo", extension_version="1")
             self.assertEqual(cache.get(home)["demo"]["Document"], {"2025-12-31": 1})
+            self.assertEqual(cache.statistics(home, scope=both).daily["demo"]["Document"], {"2025-12-31": 1})
 
             self.assertEqual({r["id"] for r in sample_l1(home, kind="Entity")}, {"demo:5", "demo:7"})
             self.assertEqual(len(sample_l1(home, day=local_day, kind="Message")), 2)
