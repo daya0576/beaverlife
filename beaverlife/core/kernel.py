@@ -29,7 +29,7 @@ from beaverlife.core.models import (
     VALID_PRIMITIVE_TYPES,
     ValidationError,
 )
-from beaverlife.core.store import SourceStateRow, Store
+from beaverlife.core.store import PipelineRow, Store
 
 RESERVED_INGESTION_TOOLS = frozenset({"list", "status", "act", "inspect"})
 
@@ -359,25 +359,77 @@ class Kernel:
             raise ValidationError(f"Unknown ingestion source: {source!r}")
         return ext
 
-    def _ensure_source_row(self, source: str, ext: SourceExtension) -> SourceStateRow:
-        row = self.store.get_source_state(source)
-        if row is not None:
-            return row
-        data: dict[str, Any] = {}
-        ctx = self._make_source_ctx(source, data)
-        view = ext.describe_state(ext.initial_state, data, ctx)
-        row = SourceStateRow(
+    def _source_flow(self, source: str) -> list[dict[str, str]]:
+        ext = self._sources[source]
+        ordered_views = [v_ext for _, v_ext in self._sort_views(self._views)]
+        transforms = self._transforms_by_source.get(source, [])
+        return [
+            {"name": ext.name, "input": ext.inputs[0], "output": ext.output, "version": ext.version},
+            *[
+                {"name": t.name, "input": t.inputs[0], "output": t.output, "version": t.version}
+                for t in transforms
+            ],
+            *(
+                [
+                    {
+                        "name": v.name,
+                        "input": ", ".join(v.inputs),
+                        "output": v.output,
+                        "version": v.version,
+                    }
+                    for v in ordered_views
+                ]
+                if transforms
+                else []
+            ),
+        ]
+
+    def _create_pipeline_row(
+        self,
+        source: str,
+        ext: SourceExtension,
+        params: Mapping[str, Any] | None = None,
+    ) -> PipelineRow:
+        init_state, init_data = ext.new_pipeline(dict(params or {}))
+        ctx = self._make_source_ctx(source, init_data)
+        view = ext.describe_state(init_state, init_data, ctx)
+        row = PipelineRow(
+            pipeline_id=self.store.next_pipeline_id(source),
             source=source,
+            title=ext.pipeline_title(init_state, init_data),
             extension_name=ext.name,
             extension_version=ext.version,
-            state=ext.initial_state,
+            state=init_state,
             category=view.category,
-            data=data,
+            data=init_data,
+            l0_refs=[],
         )
-        self.store.save_source_state(row)
+        self.store.save_pipeline(row)
         return row
 
-    def _failure_actions(self, ext: SourceExtension, row: SourceStateRow) -> list[ActionSpec]:
+    def _resolve_target(
+        self,
+        target: str,
+        *,
+        create_if_missing: bool,
+        init_params: Mapping[str, Any] | None = None,
+    ) -> tuple[str, SourceExtension, PipelineRow | None]:
+        existing = self.store.get_pipeline(target)
+        if existing is not None:
+            ext = self._require_source(existing.source)
+            return existing.source, ext, existing
+
+        ext = self._require_source(target)
+        runs = self.store.list_pipelines(source=target)
+        if runs:
+            active = next((r for r in runs if r.category != "idle"), None)
+            return target, ext, (active or runs[0])
+
+        if create_if_missing:
+            return target, ext, self._create_pipeline_row(target, ext, init_params)
+        return target, ext, None
+
+    def _failure_actions(self, ext: SourceExtension, row: PipelineRow) -> list[ActionSpec]:
         actions: list[ActionSpec] = []
         if row.error_stage and row.error_stage != ext.name and self.store.count_l0(row.source) > 0:
             actions.append(
@@ -400,63 +452,21 @@ class Kernel:
         )
         return actions
 
-    def list_sources(self) -> list[dict[str, Any]]:
-        result: list[dict[str, Any]] = []
-        ordered_views = [v_ext for _, v_ext in self._sort_views(self._views)]
-        for source in sorted(self._sources.keys()):
-            ext = self._sources[source]
-            st = self.status(source)
-            transforms = self._transforms_by_source.get(source, [])
-            pipeline = [
-                {"name": ext.name, "input": ext.inputs[0], "output": ext.output, "version": ext.version},
-                *[
-                    {"name": t.name, "input": t.inputs[0], "output": t.output, "version": t.version}
-                    for t in transforms
-                ],
-                *(
-                    [
-                        {
-                            "name": v.name,
-                            "input": ", ".join(v.inputs),
-                            "output": v.output,
-                            "version": v.version,
-                        }
-                        for v in ordered_views
-                    ]
-                    if transforms
-                    else []
-                ),
-            ]
-            result.append(
-                {
-                    "source": source,
-                    "title": ext.title or source,
-                    "description": ext.description,
-                    "icon": ext.icon or source,
-                    "group": ext.group,
-                    "state": st["state"],
-                    "category": st["category"],
-                    "progress": st["progress"],
-                    "hint": st["hint"],
-                    "actions": st["actions"],
-                    "steps": st["steps"],
-                    "l0_count": self.store.count_l0(source),
-                    "l0_bytes": self.store.sum_l0_bytes(source),
-                    "l1_count": self.store.count_l1(source),
-                    "l1_by_type": self.store.count_l1_by_type(source),
-                    "pipeline": pipeline,
-                }
-            )
-        return result
+    def _project_pipeline(self, ext: SourceExtension, row: PipelineRow) -> dict[str, Any]:
+        l0_bytes = 0
+        for ref in row.l0_refs:
+            rec = self.store.get_l0(ref)
+            if rec is not None and rec.size_bytes:
+                l0_bytes += int(rec.size_bytes)
+        has_data = len(row.l0_refs) > 0
 
-    def status(self, source: str) -> dict[str, Any]:
-        ext = self._require_source(source)
-        row = self._ensure_source_row(source, ext)
-        has_data = self.store.count_l0(source) > 0
         if row.category == "failed":
             actions = self._failure_actions(ext, row)
             return {
-                "source": source,
+                "pipeline_id": row.pipeline_id,
+                "source": row.source,
+                "title": row.title or ext.pipeline_title(row.state, row.data),
+                "icon": ext.icon or row.source,
                 "state": "failed",
                 "category": "failed",
                 "progress": "failed",
@@ -474,18 +484,30 @@ class Kernel:
                     ext,
                     state=row.state,
                     category="failed",
+                    data=row.data,
                     failed_from_state=row.failed_from_state,
                     has_data=has_data,
                 ),
+                "l0_refs": list(row.l0_refs),
+                "l0_count": len(row.l0_refs),
+                "l0_bytes": l0_bytes,
+                "pipeline": self._source_flow(row.source),
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
             }
 
-        ctx = self._make_source_ctx(source, dict(row.data))
+        ctx = self._make_source_ctx(row.source, dict(row.data))
         view = ext.describe_state(row.state, row.data, ctx)
-        if view.category != row.category:
+        new_title = ext.pipeline_title(row.state, row.data)
+        if view.category != row.category or new_title != row.title:
             row.category = view.category
-            self.store.save_source_state(row)
+            row.title = new_title
+            self.store.save_pipeline(row)
         return {
-            "source": source,
+            "pipeline_id": row.pipeline_id,
+            "source": row.source,
+            "title": row.title,
+            "icon": ext.icon or row.source,
             "state": row.state,
             "category": view.category,
             "progress": view.progress,
@@ -496,48 +518,134 @@ class Kernel:
                 ext,
                 state=row.state,
                 category=view.category,
+                data=row.data,
                 has_data=has_data,
+            ),
+            "l0_refs": list(row.l0_refs),
+            "l0_count": len(row.l0_refs),
+            "l0_bytes": l0_bytes,
+            "pipeline": self._source_flow(row.source),
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
+
+    def start_pipeline(self, source: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Spawn a brand-new independent ingestion pipeline run for `source`."""
+        ext = self._require_source(source)
+        row = self._create_pipeline_row(source, ext, params)
+        return self._project_pipeline(ext, row)
+
+    def list_pipelines(self, source: str | None = None) -> list[dict[str, Any]]:
+        if source is not None:
+            self._require_source(source)
+        out: list[dict[str, Any]] = []
+        for row in self.store.list_pipelines(source=source):
+            ext = self._sources.get(row.source)
+            if ext is None:
+                continue
+            out.append(self._project_pipeline(ext, row))
+        return out
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for source in sorted(self._sources.keys()):
+            ext = self._sources[source]
+            st = self.status(source)
+            result.append(
+                {
+                    "source": source,
+                    "title": ext.title or source,
+                    "description": ext.description,
+                    "icon": ext.icon or source,
+                    "group": ext.group,
+                    "state": st["state"],
+                    "category": st["category"],
+                    "progress": st["progress"],
+                    "hint": st["hint"],
+                    "actions": st["actions"],
+                    "steps": st["steps"],
+                    "pipeline_count": self.store.count_pipelines(source),
+                    "l0_count": self.store.count_l0(source),
+                    "l0_bytes": self.store.sum_l0_bytes(source),
+                    "l1_count": self.store.count_l1(source),
+                    "l1_by_type": self.store.count_l1_by_type(source),
+                    "pipeline": self._source_flow(source),
+                }
+            )
+        return result
+
+    def status(self, target: str) -> dict[str, Any]:
+        source, ext, row = self._resolve_target(target, create_if_missing=False)
+        if row is not None:
+            return self._project_pipeline(ext, row)
+
+        init_data: dict[str, Any] = {}
+        ctx = self._make_source_ctx(source, init_data)
+        view = ext.describe_state(ext.initial_state, init_data, ctx)
+        return {
+            "pipeline_id": None,
+            "source": source,
+            "title": ext.pipeline_title(ext.initial_state, init_data),
+            "icon": ext.icon or source,
+            "state": ext.initial_state,
+            "category": view.category,
+            "progress": view.progress,
+            "hint": view.hint,
+            "data": init_data,
+            "actions": [a.to_dict() for a in view.actions],
+            "steps": project_source_steps(
+                ext,
+                state=ext.initial_state,
+                category=view.category,
+                data=init_data,
+                has_data=False,
             ),
         }
 
-    def act(self, source: str, action: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        ext = self._require_source(source)
-        row = self._ensure_source_row(source, ext)
+    def act(self, target: str, action: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         clean_params = dict(params or {})
+        source, ext, row = self._resolve_target(
+            target,
+            create_if_missing=True,
+            init_params=clean_params,
+        )
+        assert row is not None
 
         if row.category == "failed":
             allowed = {a.name for a in self._failure_actions(ext, row)}
             if action not in allowed:
                 raise ValidationError(
-                    f"Source {source!r} is in 'failed' category; allowed recovery actions: {sorted(allowed)}"
+                    f"Pipeline {row.pipeline_id!r} is in 'failed' category; allowed recovery actions: {sorted(allowed)}"
                 )
             if action == "reset":
-                row.state = ext.initial_state
-                row.data = {}
+                init_state, init_data = ext.new_pipeline(row.data)
+                row.state = init_state
+                row.data = init_data
                 ctx = self._make_source_ctx(source, row.data)
                 row.category = ext.describe_state(row.state, row.data, ctx).category
+                row.title = ext.pipeline_title(row.state, row.data)
                 self._clear_failure(row)
-                self.store.save_source_state(row)
-                return self.status(source)
+                self.store.save_pipeline(row)
+                return self._project_pipeline(ext, row)
 
             if action == "resume":
-                target = row.failed_from_state or ext.initial_state
+                resume_state = row.failed_from_state or ext.initial_state
                 ctx = self._make_source_ctx(source, dict(row.data))
-                view = ext.describe_state(target, row.data, ctx)
-                row.state = target
+                view = ext.describe_state(resume_state, row.data, ctx)
+                row.state = resume_state
                 row.category = view.category
                 self._clear_failure(row)
-                self.store.save_source_state(row)
-                return self.status(source)
+                self.store.save_pipeline(row)
+                return self._project_pipeline(ext, row)
 
             if action == "retry_downstream":
-                target = row.failed_from_state or row.state
+                resume_state = row.failed_from_state or row.state
                 ctx = self._make_source_ctx(source, dict(row.data))
-                view = ext.describe_state(target, row.data, ctx)
-                row.state = target
+                view = ext.describe_state(resume_state, row.data, ctx)
+                row.state = resume_state
                 row.category = view.category
                 self._clear_failure(row)
-                self.store.save_source_state(row)
+                self.store.save_pipeline(row)
                 return self._cascade_from_source(source, ext, row)
 
         pre_state = row.state
@@ -549,7 +657,8 @@ class Kernel:
             row.state = intermediate_state
             row.category = inter_view.category
             row.data = dict(work_data)
-            self.store.save_source_state(row)
+            row.title = ext.pipeline_title(intermediate_state, work_data)
+            self.store.save_pipeline(row)
 
         ctx = self._make_source_ctx(source, work_data, on_transition=persist_intermediate)
         current_view = ext.describe_state(pre_state, work_data, ctx)
@@ -563,6 +672,9 @@ class Kernel:
             next_state = ext.act(ctx, pre_state, action, clean_params)
             next_view = ext.describe_state(next_state, ctx.data, ctx)
         except Exception as exc:
+            for ref in ctx.written_l0_refs:
+                if ref not in row.l0_refs:
+                    row.l0_refs.append(ref)
             self._record_failure(
                 row,
                 failed_from_state=pre_state,
@@ -570,26 +682,30 @@ class Kernel:
                 stage_ext=ext,
                 exc=exc,
             )
-            return self.status(source)
+            return self._project_pipeline(ext, row)
 
+        for ref in ctx.written_l0_refs:
+            if ref not in row.l0_refs:
+                row.l0_refs.append(ref)
         row.state = next_state
         row.category = next_view.category
         row.data = dict(ctx.data)
+        row.title = ext.pipeline_title(next_state, ctx.data)
         row.extension_name = ext.name
         row.extension_version = ext.version
         self._clear_failure(row)
-        self.store.save_source_state(row)
+        self.store.save_pipeline(row)
         self.store.record_extension_run(ext.name, ext.version)
 
         if ctx.wrote_l0:
             return self._cascade_from_source(source, ext, row)
-        return self.status(source)
+        return self._project_pipeline(ext, row)
 
     def _cascade_from_source(
         self,
         source: str,
         source_ext: SourceExtension,
-        row: SourceStateRow,
+        row: PipelineRow,
     ) -> dict[str, Any]:
         transforms = self._transforms_by_source.get(source, [])
         for t_ext in transforms:
@@ -609,7 +725,7 @@ class Kernel:
                     stage_ext=t_ext,
                     exc=exc,
                 )
-                return self.status(source)
+                return self._project_pipeline(source_ext, row)
 
         for view_name, v_ext in self._sort_views(self._views):
             try:
@@ -624,13 +740,13 @@ class Kernel:
                     stage_ext=v_ext,
                     exc=exc,
                 )
-                return self.status(source)
+                return self._project_pipeline(source_ext, row)
 
-        return self.status(source)
+        return self._project_pipeline(source_ext, row)
 
     def _record_failure(
         self,
-        row: SourceStateRow,
+        row: PipelineRow,
         *,
         failed_from_state: str,
         data: dict[str, Any],
@@ -649,19 +765,18 @@ class Kernel:
         else:
             row.error_reason = f"{type(exc).__name__}: {exc}"
             row.error_sample = None
-        self.store.save_source_state(row)
+        self.store.save_pipeline(row)
 
     @staticmethod
-    def _clear_failure(row: SourceStateRow) -> None:
+    def _clear_failure(row: PipelineRow) -> None:
         row.failed_from_state = None
         row.error_stage = None
         row.error_version = None
         row.error_reason = None
         row.error_sample = None
 
-    def inspect(self, source: str) -> dict[str, Any]:
-        ext = self._require_source(source)
-        row = self._ensure_source_row(source, ext)
+    def inspect(self, target: str) -> dict[str, Any]:
+        source, ext, row = self._resolve_target(target, create_if_missing=False)
         recent_l0 = [
             {
                 "ref": r.ref,
@@ -672,7 +787,19 @@ class Kernel:
             }
             for r in self.store.list_l0(source)[-3:]
         ]
+        if row is None:
+            return {
+                "pipeline_id": None,
+                "source": source,
+                "state": ext.initial_state,
+                "category": "waiting",
+                "failed_from_state": None,
+                "failure": None,
+                "l0_recent": recent_l0,
+                "l1_counts": self.store.count_l1_by_type(source),
+            }
         return {
+            "pipeline_id": row.pipeline_id,
             "source": source,
             "state": row.state,
             "category": row.category,

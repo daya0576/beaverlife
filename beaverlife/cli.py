@@ -44,14 +44,17 @@ def _build_welcome_payload(home_override: Path | str | None = None) -> dict[str,
         "config_path": snap["config_path"],
         "totals": snap["totals"],
         "sources": snap["sources"],
+        "pipelines": snap.get("pipelines", []),
         "commands": {
             "welcome": "beaverlife welcome [--json]",
             "init": "beaverlife init <data_dir>",
             "ui": "beaverlife ui [--host 127.0.0.1] [--port 7780] [--open]",
             "list": "beaverlife list",
-            "status": "beaverlife status <source>",
-            "act": "beaverlife act <source> <action> [-p key=value]",
-            "inspect": "beaverlife inspect <source>",
+            "pipelines": "beaverlife pipelines [--source <source>]",
+            "start": "beaverlife start <source> [-p key=value]",
+            "status": "beaverlife status <pipeline_id_or_source>",
+            "act": "beaverlife act <pipeline_id_or_source> <action> [-p key=value]",
+            "inspect": "beaverlife inspect <pipeline_id_or_source>",
             "auth": "beaverlife auth set <source> <key>",
             "search": 'beaverlife search "<query>" [--type Message|Document|Media|Entity] [--source <src>] [--entity <name>] [--since <iso>] [--until <iso>]',
             "get": 'beaverlife get "<id>" [--context 3] [--raw]',
@@ -133,13 +136,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--port", type=int, default=7780, help="Bind port (default: 7780)")
     p_ui.add_argument("--open", action="store_true", dest="open_browser", help="Open Web UI in default browser")
 
-    sub.add_parser("list", help="List ingestion sources and their current states")
+    sub.add_parser("list", help="List registered ingestion data sources")
 
-    p_status = sub.add_parser("status", help="Show an ingestion source's state and next actions")
-    p_status.add_argument("source", help="Source name (e.g. wechat)")
+    p_pipes = sub.add_parser("pipelines", help="List independent ingestion pipeline runs")
+    p_pipes.add_argument("--source", help="Optional source filter (e.g. wechat)")
 
-    p_act = sub.add_parser("act", help="Execute an allowed action on an ingestion source")
-    p_act.add_argument("source", help="Source name (e.g. wechat)")
+    p_start = sub.add_parser("start", help="Start a new independent ingestion pipeline run")
+    p_start.add_argument("source", help="Source name (e.g. wechat)")
+    p_start.add_argument(
+        "-p",
+        "--param",
+        action="append",
+        help="Pipeline initialization parameter as KEY=VALUE (e.g. mode=history or mode=live)",
+    )
+    p_start.add_argument("--params-json", help="Pipeline initialization parameters as JSON")
+
+    p_status = sub.add_parser("status", help="Show a pipeline run (or source) state and next actions")
+    p_status.add_argument("source", help="Pipeline ID (e.g. wechat-1) or source name (e.g. wechat)")
+
+    p_act = sub.add_parser("act", help="Execute an allowed action on a pipeline run (or source)")
+    p_act.add_argument("source", help="Pipeline ID (e.g. wechat-1) or source name (e.g. wechat)")
     p_act.add_argument("action", help="Action name (or resume / retry_downstream / reset when failed)")
     p_act.add_argument(
         "-p",
@@ -150,7 +166,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_act.add_argument("--params-json", help="Action parameters as a JSON object")
 
     p_inspect = sub.add_parser("inspect", help="Show failure diagnostics and sanitized samples")
-    p_inspect.add_argument("source", help="Source name (e.g. wechat)")
+    p_inspect.add_argument("source", help="Pipeline ID (e.g. wechat-1) or source name (e.g. wechat)")
 
     p_recompute = sub.add_parser("recompute", help="Recompute transforms and views whose version changed")
     p_recompute.add_argument("--force", action="store_true", help="Force full rebuild of all L1 transforms and views")
@@ -240,6 +256,20 @@ def main(argv: list[str] | None = None) -> int:
 
             if command == "list":
                 _print_json({"home": str(kernel.home), "sources": kernel.list_sources()})
+                return 0
+
+            if command == "pipelines":
+                _print_json(
+                    {
+                        "home": str(kernel.home),
+                        "pipelines": kernel.list_pipelines(source=args.source),
+                    }
+                )
+                return 0
+
+            if command == "start":
+                params = _parse_kv_params(args.param, args.params_json)
+                _print_json(kernel.start_pipeline(args.source, params))
                 return 0
 
             if command == "status":

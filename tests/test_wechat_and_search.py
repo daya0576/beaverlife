@@ -463,8 +463,12 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
             try:
                 register_builtin_extensions(kernel)
 
-                # Direct jump to step 3/3 await_import
-                jumped = kernel.act("wechat", "skip_to_import", {"zip_path": str(manifest_zip)})
+                # Pipeline 1: History Archive (1:N independent pipeline run)
+                p_hist = kernel.start_pipeline("wechat", {"mode": "history"})
+                self.assertEqual(p_hist["pipeline_id"], "wechat-1")
+                self.assertEqual(p_hist["title"], "WeChat · History Archive")
+
+                jumped = kernel.act("wechat-1", "skip_to_import", {"zip_path": str(manifest_zip)})
                 self.assertEqual(jumped["state"], "await_import")
                 self.assertEqual(jumped["progress"], "3/3")
                 self.assertEqual(
@@ -472,8 +476,7 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                     ["done", "done", "waiting", "pending"],
                 )
 
-                # Import saved zip_path without repeating parameter
-                done_hist = kernel.act("wechat", "import_zip")
+                done_hist = kernel.act("wechat-1", "import_zip")
                 self.assertEqual(done_hist["state"], "done")
                 self.assertEqual([s["status"] for s in done_hist["steps"]], ["done", "done", "done", "done"])
 
@@ -487,22 +490,36 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 self.assertEqual(raw_img, png_bytes)
                 self.assertEqual(img_mime, "image/png")
 
-                # Drive wechat-live state machine: 1/3 -> 2/3 -> 3/3 -> done
-                live_s1 = kernel.act("wechat-live", "check_client", {"wechat_dir": str(root / "xwechat_files")})
+                # Pipeline 2: Desktop Live (independent pipeline under unified 'wechat' source)
+                p_live = kernel.start_pipeline("wechat", {"mode": "live"})
+                self.assertEqual(p_live["pipeline_id"], "wechat-2")
+                self.assertEqual(p_live["title"], "WeChat · Desktop Live")
+
+                live_s1 = kernel.act("wechat-2", "check_client", {"wechat_dir": str(root / "xwechat_files")})
                 self.assertEqual(live_s1["state"], "await_db_key")
                 self.assertEqual(live_s1["progress"], "2/3")
 
-                kernel.credentials.set("wechat-live", "db_key", "a" * 64)
-                live_s2 = kernel.act("wechat-live", "verify_key")
+                kernel.credentials.set("wechat", "db_key", "a" * 64)
+                live_s2 = kernel.act("wechat-2", "verify_key")
                 self.assertEqual(live_s2["state"], "await_sync")
                 self.assertEqual(live_s2["progress"], "3/3")
 
-                live_done = kernel.act("wechat-live", "import_sync", {"sync_path": str(live_jsonl)})
-                self.assertEqual(live_done["state"], "done")
+                live_done = kernel.act("wechat-2", "import_sync", {"sync_path": str(live_jsonl)})
+                self.assertEqual(live_done["state"], "live_done")
                 self.assertEqual(live_done["category"], "idle")
 
-                live_hits = kernel.call_tool("search", query="Incremental live desktop", source="wechat-live")
-                self.assertEqual([h["id"] for h in live_hits], ["wechat-live:msg:live_1"])
+                # Both pipelines persist independently with their own L0 refs and titles
+                pipes = kernel.list_pipelines("wechat")
+                self.assertEqual([p["pipeline_id"] for p in pipes], ["wechat-2", "wechat-1"])
+                self.assertEqual([p["state"] for p in pipes], ["live_done", "done"])
+                self.assertEqual(len(pipes[0]["l0_refs"]), 1)
+                self.assertEqual(len(pipes[1]["l0_refs"]), 1)
+
+                # Both historical and live messages live under unified 'wechat' source
+                live_hits = kernel.call_tool("search", query="Incremental live desktop", source="wechat")
+                self.assertEqual([h["id"] for h in live_hits], ["wechat:msg:live_1"])
+                hist_still_there = kernel.call_tool("search", query="ADR-0004", source="wechat")
+                self.assertEqual([h["id"] for h in hist_still_there], ["wechat:msg:svr_77001"])
             finally:
                 kernel.close()
 

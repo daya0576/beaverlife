@@ -194,23 +194,45 @@ class WechatToL1(TransformExtension):
     version = "0.2.0"
 
     def run(self, ctx: TransformContext) -> None:
-        for l0 in ctx.l0_records():
+        for l0 in ctx.unprocessed_l0_records():
             blob_path = ctx.l0_blob_path(l0)
             if blob_path is None or not blob_path.is_file():
                 raise IngestionError(f"Missing L0 archive file for {l0.ref}")
+
+            if not zipfile.is_zipfile(blob_path):
+                text = blob_path.read_text("utf-8")
+                raw_contacts: list[Any] = []
+                if (l0.filename or "").lower().endswith(".jsonl") or l0.metadata.get("sync_format") == "jsonl":
+                    records = [json.loads(line) for line in text.splitlines() if line.strip()]
+                else:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict):
+                        records = parsed.get("messages", [])
+                        if isinstance(parsed.get("contacts"), list):
+                            raw_contacts = parsed["contacts"]
+                    else:
+                        records = parsed
+                if not isinstance(records, list):
+                    raise IngestionError(f"Sync package {l0.ref} did not decode to a message list")
+                parse_wechat_json_records(ctx, l0, records, raw_contacts=raw_contacts, source="wechat")
+                ctx.mark_l0_processed(l0.ref)
+                continue
 
             with zipfile.ZipFile(blob_path, "r") as zf:
                 ios_member, ios_prefix = find_zip_member(zf, (IOS_WECHAT_MANIFEST,))
                 if ios_member is not None:
                     self._parse_ios_backup_archive(ctx, l0, zf, ios_prefix)
+                    ctx.mark_l0_processed(l0.ref)
                     continue
 
                 man_db_member, man_db_prefix = find_zip_member(zf, (IOS_BACKUP_MANIFEST_DB,))
                 if man_db_member is not None:
                     self._parse_ios_manifest_zip(ctx, l0, zf, man_db_member, man_db_prefix)
+                    ctx.mark_l0_processed(l0.ref)
                     continue
 
                 parse_wechat_json_zip(ctx, l0, zf, source="wechat")
+                ctx.mark_l0_processed(l0.ref)
 
     def _parse_ios_manifest_zip(
         self,

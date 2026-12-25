@@ -75,6 +75,26 @@ class SourceStateRow:
     updated_at: str = ""
 
 
+@dataclass(slots=True)
+class PipelineRow:
+    pipeline_id: str
+    source: str
+    title: str
+    extension_name: str
+    extension_version: str
+    state: str
+    category: str
+    data: dict[str, Any]
+    l0_refs: list[str]
+    failed_from_state: str | None = None
+    error_stage: str | None = None
+    error_version: str | None = None
+    error_reason: str | None = None
+    error_sample: dict[str, Any] | None = None
+    created_at: str = ""
+    updated_at: str = ""
+
+
 class Store:
     """Unified L0 + L1 persistence and isolated View directory allocator (ADR-0002, ADR-0006)."""
 
@@ -158,6 +178,14 @@ class Store:
                     last_run_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS processed_l0_runs (
+                    extension_name TEXT NOT NULL,
+                    l0_ref TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    processed_at TEXT NOT NULL,
+                    PRIMARY KEY (extension_name, l0_ref)
+                );
+
                 CREATE TABLE IF NOT EXISTS source_states (
                     source TEXT PRIMARY KEY,
                     extension_name TEXT NOT NULL,
@@ -172,6 +200,27 @@ class Store:
                     error_sample_json TEXT,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS ingestion_pipelines (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pipeline_id TEXT NOT NULL UNIQUE,
+                    source TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    extension_name TEXT NOT NULL,
+                    extension_version TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    l0_refs_json TEXT NOT NULL DEFAULT '[]',
+                    failed_from_state TEXT,
+                    error_stage TEXT,
+                    error_version TEXT,
+                    error_reason TEXT,
+                    error_sample_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_pipelines_source ON ingestion_pipelines(source, seq DESC);
                 """
             )
 
@@ -550,17 +599,47 @@ class Store:
 
     def delete_l1_by_extension(self, extension_name: str) -> int:
         if self._in_tx:
+            self._conn.execute(
+                "DELETE FROM processed_l0_runs WHERE extension_name = ?",
+                (extension_name,),
+            )
             cur = self._conn.execute(
                 "DELETE FROM l1_primitives WHERE extension_name = ?",
                 (extension_name,),
             )
             return cur.rowcount
         with self._conn:
+            self._conn.execute(
+                "DELETE FROM processed_l0_runs WHERE extension_name = ?",
+                (extension_name,),
+            )
             cur = self._conn.execute(
                 "DELETE FROM l1_primitives WHERE extension_name = ?",
                 (extension_name,),
             )
             return cur.rowcount
+
+    def is_l0_processed(self, extension_name: str, l0_ref: str, version: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM processed_l0_runs WHERE extension_name = ? AND l0_ref = ? AND version = ?",
+            (extension_name, l0_ref, version),
+        ).fetchone()
+        return row is not None
+
+    def mark_l0_processed(self, extension_name: str, l0_ref: str, version: str) -> None:
+        sql = """
+            INSERT INTO processed_l0_runs (extension_name, l0_ref, version, processed_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(extension_name, l0_ref) DO UPDATE SET
+                version = excluded.version,
+                processed_at = excluded.processed_at
+        """
+        params = (extension_name, l0_ref, version, utc_now_iso())
+        if self._in_tx:
+            self._conn.execute(sql, params)
+        else:
+            with self._conn:
+                self._conn.execute(sql, params)
 
     # --- View directories & binary cache ---
 
@@ -670,6 +749,119 @@ class Store:
                     row.error_version,
                     row.error_reason,
                     json.dumps(row.error_sample, ensure_ascii=False) if row.error_sample is not None else None,
+                    row.updated_at,
+                ),
+            )
+
+    # --- Independent Ingestion Pipelines (1 source : N runs) ---
+
+    def _row_to_pipeline(self, row: sqlite3.Row) -> PipelineRow:
+        return PipelineRow(
+            pipeline_id=row["pipeline_id"],
+            source=row["source"],
+            title=row["title"],
+            extension_name=row["extension_name"],
+            extension_version=row["extension_version"],
+            state=row["state"],
+            category=row["category"],
+            data=json.loads(row["data_json"]),
+            l0_refs=list(json.loads(row["l0_refs_json"])),
+            failed_from_state=row["failed_from_state"],
+            error_stage=row["error_stage"],
+            error_version=row["error_version"],
+            error_reason=row["error_reason"],
+            error_sample=json.loads(row["error_sample_json"]) if row["error_sample_json"] else None,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def next_pipeline_id(self, source: str) -> str:
+        rows = self._conn.execute(
+            "SELECT pipeline_id FROM ingestion_pipelines WHERE source = ?",
+            (source,),
+        ).fetchall()
+        max_n = 0
+        prefix = f"{source}-"
+        for r in rows:
+            pid = str(r["pipeline_id"])
+            if pid.startswith(prefix) and pid[len(prefix) :].isdigit():
+                max_n = max(max_n, int(pid[len(prefix) :]))
+        return f"{source}-{max_n + 1}"
+
+    def get_pipeline(self, pipeline_id: str) -> PipelineRow | None:
+        row = self._conn.execute(
+            "SELECT * FROM ingestion_pipelines WHERE pipeline_id = ?",
+            (pipeline_id,),
+        ).fetchone()
+        return self._row_to_pipeline(row) if row else None
+
+    def list_pipelines(self, source: str | None = None) -> list[PipelineRow]:
+        if source is not None:
+            rows = self._conn.execute(
+                "SELECT * FROM ingestion_pipelines WHERE source = ? ORDER BY seq DESC",
+                (source,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM ingestion_pipelines ORDER BY seq DESC"
+            ).fetchall()
+        return [self._row_to_pipeline(r) for r in rows]
+
+    def count_pipelines(self, source: str | None = None) -> int:
+        if source is not None:
+            row = self._conn.execute(
+                "SELECT COUNT(*) FROM ingestion_pipelines WHERE source = ?",
+                (source,),
+            ).fetchone()
+        else:
+            row = self._conn.execute("SELECT COUNT(*) FROM ingestion_pipelines").fetchone()
+        return int(row[0])
+
+    def save_pipeline(self, row: PipelineRow) -> None:
+        now = utc_now_iso()
+        if not row.created_at:
+            row.created_at = now
+        row.updated_at = now
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO ingestion_pipelines (
+                    pipeline_id, source, title, extension_name, extension_version,
+                    state, category, data_json, l0_refs_json,
+                    failed_from_state, error_stage, error_version, error_reason,
+                    error_sample_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(pipeline_id) DO UPDATE SET
+                    title = excluded.title,
+                    extension_name = excluded.extension_name,
+                    extension_version = excluded.extension_version,
+                    state = excluded.state,
+                    category = excluded.category,
+                    data_json = excluded.data_json,
+                    l0_refs_json = excluded.l0_refs_json,
+                    failed_from_state = excluded.failed_from_state,
+                    error_stage = excluded.error_stage,
+                    error_version = excluded.error_version,
+                    error_reason = excluded.error_reason,
+                    error_sample_json = excluded.error_sample_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    row.pipeline_id,
+                    row.source,
+                    row.title,
+                    row.extension_name,
+                    row.extension_version,
+                    row.state,
+                    row.category,
+                    json.dumps(row.data, ensure_ascii=False),
+                    json.dumps(row.l0_refs, ensure_ascii=False),
+                    row.failed_from_state,
+                    row.error_stage,
+                    row.error_version,
+                    row.error_reason,
+                    json.dumps(row.error_sample, ensure_ascii=False) if row.error_sample is not None else None,
+                    row.created_at,
                     row.updated_at,
                 ),
             )

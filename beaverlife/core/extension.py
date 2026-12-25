@@ -95,6 +95,7 @@ class SourceContext:
         self.data = data
         self._on_transition = on_transition
         self.wrote_l0 = False
+        self.written_l0_refs: list[str] = []
 
     @property
     def staging_dir(self) -> Path:
@@ -128,6 +129,8 @@ class SourceContext:
             metadata=metadata,
         )
         self.wrote_l0 = True
+        if record.ref not in self.written_l0_refs:
+            self.written_l0_refs.append(record.ref)
         return record
 
     def put_l0_bytes(
@@ -146,6 +149,8 @@ class SourceContext:
             metadata=metadata,
         )
         self.wrote_l0 = True
+        if record.ref not in self.written_l0_refs:
+            self.written_l0_refs.append(record.ref)
         return record
 
     def put_l0_external(
@@ -168,6 +173,8 @@ class SourceContext:
             metadata=metadata,
         )
         self.wrote_l0 = True
+        if record.ref not in self.written_l0_refs:
+            self.written_l0_refs.append(record.ref)
         return record
 
 
@@ -195,6 +202,16 @@ class TransformContext:
 
     def l0_records(self) -> list[L0Record]:
         return self._store.list_l0(self.source)
+
+    def unprocessed_l0_records(self) -> list[L0Record]:
+        return [
+            r
+            for r in self._store.list_l0(self.source)
+            if not self._store.is_l0_processed(self.extension_name, r.ref, self.extension_version)
+        ]
+
+    def mark_l0_processed(self, ref: str) -> None:
+        self._store.mark_l0_processed(self.extension_name, ref, self.extension_version)
 
     def l0_blob_path(self, record: L0Record) -> Path | None:
         if record.source != self.source:
@@ -316,6 +333,21 @@ class SourceExtension(BaseExtension):
     initial_state: str = "idle"
     steps: tuple[StepSpec, ...] = ()
 
+    def new_pipeline(self, params: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Initialize state and persisted data for a fresh independent pipeline run."""
+        return self.initial_state, {}
+
+    def steps_for(self, state: str, data: Mapping[str, Any]) -> tuple[StepSpec, ...]:
+        """Return the ordered state machine step pipeline for this run."""
+        return self.steps
+
+    def pipeline_title(self, state: str, data: Mapping[str, Any]) -> str:
+        """Human-readable label for an individual pipeline run."""
+        custom = data.get("pipeline_title")
+        if isinstance(custom, str) and custom.strip():
+            return custom.strip()
+        return self.title or self.inputs[0].removeprefix("source:")
+
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
         raise NotImplementedError
 
@@ -363,21 +395,23 @@ def project_source_steps(
     *,
     state: str,
     category: str,
+    data: Mapping[str, Any] | None = None,
     failed_from_state: str | None = None,
     has_data: bool = False,
 ) -> list[dict[str, str]]:
     """Project a SourceExtension's declared state machine pipeline into step statuses."""
-    if not ext.steps:
-        return []
     anchor = failed_from_state if (category == "failed" and failed_from_state) else state
+    steps = ext.steps_for(anchor, data or {})
+    if not steps:
+        return []
     active_idx = 0
-    for idx, step in enumerate(ext.steps):
+    for idx, step in enumerate(steps):
         if step.matches(anchor):
             active_idx = idx
             break
 
     projected: list[dict[str, str]] = []
-    for idx, step in enumerate(ext.steps):
+    for idx, step in enumerate(steps):
         if idx < active_idx:
             status = "done"
         elif idx == active_idx:
@@ -388,7 +422,7 @@ def project_source_steps(
             elif category == "waiting":
                 status = "waiting"
             elif category == "idle":
-                status = "done" if (has_data or idx == len(ext.steps) - 1) else "pending"
+                status = "done" if (has_data or idx == len(steps) - 1) else "pending"
             else:
                 status = "pending"
         else:

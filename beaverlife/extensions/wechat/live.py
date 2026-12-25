@@ -1,43 +1,233 @@
-"""WeChat Live incremental desktop sync extension (wechat-live -> L0 -> L1)."""
+"""Helpers for macOS Desktop WeChat 4.x inspection, WAL-safe WCDB4 decryption, and incremental sync."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import ctypes
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
 import json
-import mimetypes
-from pathlib import Path, PurePosixPath
+import os
+from pathlib import Path
 import re
+import sqlite3
+import struct
 import subprocess
+import sys
+import tempfile
 from typing import Any
 import zipfile
 
-from beaverlife.core.extension import (
-    ActionSpec,
-    IngestionError,
-    SourceContext,
-    SourceExtension,
-    StateView,
-    StepSpec,
-    TransformContext,
-    TransformExtension,
-)
-from beaverlife.core.models import L0Record
-from beaverlife.extensions.wechat.to_l0 import (
-    ALL_MANIFESTS,
-    JSON_MANIFESTS,
-    find_zip_member,
-    validate_wechat_zip,
-)
-from beaverlife.extensions.wechat.to_l1 import (
-    parse_wechat_json_records,
-    parse_wechat_json_zip,
-)
+try:
+    from compression import zstd as _stdlib_zstd  # type: ignore[import-not-found]
+except ImportError:
+    _stdlib_zstd = None  # type: ignore[assignment]
+
+from beaverlife.core.extension import IngestionError
 
 SQLITE_PLAIN_HEADER = b"SQLite format 3\x00"
+ZSTD_FRAME_MAGIC = b"\x28\xb5\x2f\xfd"
 HEX_KEY_RE = re.compile(r"^[0-9a-fA-F]{64}([0-9a-fA-F]{32})?$")
 RESERVED_XWECHAT_DIRS = frozenset({"all_users", "Backup", "old_backup", "WMPF"})
+
+PAGE_SIZE = 4096
+RESERVE = 80
+IV_SIZE = 16
+LOCK_BYTE_OFFSET = 0x40000000
+LOCK_BYTE_PAGE = LOCK_BYTE_OFFSET // PAGE_SIZE + 1
+ZERO_PAGE = bytes(PAGE_SIZE)
+
+_CC_CRYPT: Any = None
+if sys.platform == "darwin":
+    try:
+        _libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        _fn = _libc.CCCrypt
+        _fn.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        _fn.restype = ctypes.c_int32
+        _CC_CRYPT = _fn
+    except Exception:
+        _CC_CRYPT = None
+
+
+def _aes256_cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
+    if _CC_CRYPT is None:
+        raise IngestionError("macOS CommonCrypto is unavailable for WCDB4 AES-256-CBC decryption")
+    out = ctypes.create_string_buffer(len(ciphertext))
+    moved = ctypes.c_size_t(0)
+    # kCCDecrypt=1, kCCAlgorithmAES=0, options=0 (raw CBC without PKCS7 padding)
+    rc = _CC_CRYPT(1, 0, 0, key, len(key), iv, ciphertext, len(ciphertext), out, len(ciphertext), ctypes.byref(moved))
+    if rc != 0 or moved.value != len(ciphertext):
+        raise IngestionError(f"CommonCrypto AES-256-CBC decrypt failed with status {rc}")
+    return out.raw[: moved.value]
+
+
+def _wal_checksum(data: bytes, byteorder: str, state: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    first, second = state
+    for left, right in struct.iter_unpack(byteorder + "II", data):
+        first = (first + left + second) & 0xFFFFFFFF
+        second = (second + right + first) & 0xFFFFFFFF
+    return first, second
+
+
+def merge_wal_committed_pages(main: bytes, wal: bytes, page_size: int = PAGE_SIZE) -> bytes:
+    """Overlay committed WAL frames onto encrypted main DB bytes before page decryption."""
+    if not wal or len(wal) < 32 or len(main) < page_size or len(main) % page_size != 0:
+        return main
+    magic, version, size = struct.unpack(">III", wal[:12])
+    if magic not in (0x377F0682, 0x377F0683) or version != 3007000 or size != page_size:
+        return main
+    byteorder = "<" if magic == 0x377F0682 else ">"
+    state = _wal_checksum(wal[:24], byteorder)
+    if state != struct.unpack(">II", wal[24:32]):
+        return main
+
+    generation = wal[16:24]
+    pending: dict[int, bytes] = {}
+    committed: dict[int, bytes] = {}
+    committed_size: int | None = None
+    main_pages = len(main) // page_size
+    frame_size = page_size + 24
+
+    for offset in range(32, len(wal) - frame_size + 1, frame_size):
+        hdr = wal[offset : offset + 24]
+        if hdr[8:16] != generation:
+            break
+        page_no, commit_sz = struct.unpack(">II", hdr[:8])
+        if not (1 <= page_no <= 0xFFFFFFFE):
+            break
+        page = wal[offset + 24 : offset + frame_size]
+        state = _wal_checksum(hdr[:8] + page, byteorder, state)
+        if state != struct.unpack(">II", hdr[16:24]):
+            break
+        pending[page_no] = page
+        if commit_sz:
+            committed.update(pending)
+            pending.clear()
+            committed = {n: p for n, p in committed.items() if n <= commit_sz}
+            committed_size = commit_sz
+            main_pages = min(main_pages, commit_sz)
+
+    if committed_size is None:
+        return main
+
+    out = bytearray()
+    for num in range(1, committed_size + 1):
+        page = committed.get(num)
+        if page is None:
+            if num > main_pages:
+                if num == LOCK_BYTE_PAGE:
+                    out.extend(ZERO_PAGE)
+                    continue
+                return main
+            page = main[(num - 1) * page_size : num * page_size]
+        out.extend(page)
+    return bytes(out)
+
+
+def try_decrypt_wcdb4_page1(page1: bytes, key_hex: str) -> bool:
+    """Test whether a 64-hex AES-256 key decrypts page 1 of a WeChat 4.x SQLCipher DB."""
+    if len(page1) < PAGE_SIZE or len(key_hex) < 64:
+        return False
+    try:
+        key = bytes.fromhex(key_hex[:64])
+        enc_start = 16
+        enc_size = PAGE_SIZE - RESERVE - enc_start
+        iv = page1[PAGE_SIZE - RESERVE : PAGE_SIZE - RESERVE + IV_SIZE]
+        dec = _aes256_cbc_decrypt(key, iv, page1[enc_start : enc_start + enc_size])
+        rebuilt = bytearray(PAGE_SIZE)
+        rebuilt[:16] = SQLITE_PLAIN_HEADER
+        rebuilt[16 : 16 + len(dec)] = dec
+        page_sz = struct.unpack(">H", rebuilt[16:18])[0]
+        return (
+            page_sz in (PAGE_SIZE, 1)
+            and rebuilt[18] in (1, 2)
+            and rebuilt[19] in (1, 2)
+            and rebuilt[20] == RESERVE
+            and rebuilt[21] == 64
+            and rebuilt[22] == 32
+            and rebuilt[23] == 32
+        )
+    except Exception:
+        return False
+
+
+def decrypt_wcdb4_file(src_db: Path, key_hex: str, dst_db: Path) -> None:
+    """Read encrypted main + committed WAL pages and decrypt into a standard SQLite file."""
+    key = bytes.fromhex(key_hex[:64])
+    main_bytes = src_db.read_bytes()
+    wal_path = Path(f"{src_db}-wal")
+    wal_bytes = wal_path.read_bytes() if wal_path.is_file() else b""
+    merged = merge_wal_committed_pages(main_bytes, wal_bytes, PAGE_SIZE)
+
+    total_pages = len(merged) // PAGE_SIZE
+    if total_pages == 0:
+        raise IngestionError(f"Encrypted database {src_db.name} has 0 full pages")
+
+    result = bytearray(total_pages * PAGE_SIZE)
+    for pn in range(total_pages):
+        base = pn * PAGE_SIZE
+        page = merged[base : base + PAGE_SIZE]
+        if pn + 1 == LOCK_BYTE_PAGE and page == ZERO_PAGE:
+            continue
+        enc_start = 16 if pn == 0 else 0
+        enc_size = PAGE_SIZE - RESERVE - enc_start
+        iv = page[PAGE_SIZE - RESERVE : PAGE_SIZE - RESERVE + IV_SIZE]
+        dec = _aes256_cbc_decrypt(key, iv, page[enc_start : enc_start + enc_size])
+        if pn == 0:
+            result[0:16] = SQLITE_PLAIN_HEADER
+            result[16 : 16 + len(dec)] = dec
+            result[16:18] = struct.pack(">H", PAGE_SIZE)
+        else:
+            result[base : base + len(dec)] = dec
+
+    dst_db.parent.mkdir(parents=True, exist_ok=True)
+    dst_db.write_bytes(result)
+
+
+def parse_stored_db_keys(raw_cred: str) -> list[str]:
+    """Parse either a single 64/96-char hex key or a JSON dict/list of hex keys."""
+    text = (raw_cred or "").strip()
+    if not text:
+        raise IngestionError(
+            "Missing db_key credential; store via 'beaverlife auth set wechat db_key' locally",
+            sample={"has_db_key": False},
+        )
+
+    candidates: list[str] = []
+    if text.startswith("{") or text.startswith("["):
+        try:
+            loaded = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise IngestionError("db_key JSON could not be parsed", sample={"json_error": True}) from exc
+        values = loaded.values() if isinstance(loaded, dict) else (loaded if isinstance(loaded, list) else [])
+        for val in values:
+            if isinstance(val, str):
+                cleaned = val.strip().removeprefix("0x").removeprefix("0X")
+                if HEX_KEY_RE.match(cleaned) and cleaned[:64].lower() not in candidates:
+                    candidates.append(cleaned[:64].lower())
+    else:
+        cleaned = text.removeprefix("0x").removeprefix("0X")
+        if HEX_KEY_RE.match(cleaned):
+            candidates.append(cleaned[:64].lower())
+
+    if not candidates:
+        raise IngestionError(
+            "db_key must be a 64/96-char hex string or a JSON map of database keys",
+            sample={"has_db_key": True, "valid_key_count": 0},
+        )
+    return candidates
 
 
 def default_macos_xwechat_root() -> Path:
@@ -69,7 +259,7 @@ def _is_wechat_process_running() -> bool:
 @dataclass(slots=True)
 class DesktopClientInfo:
     wechat_root: str
-    account_dir: str
+    account_path: str
     message_dbs: int
     encrypted: bool
     latest_mtime: str
@@ -102,16 +292,22 @@ def inspect_desktop_wechat_client(wechat_dir: str | None = None) -> DesktopClien
         dbs = sorted(
             p
             for p in msg_dir.glob("*.db")
-            if p.name.startswith("message_") or p.name.startswith("biz_message_")
+            if p.name.startswith("message_") and not p.name.endswith(("_fts.db", "_resource.db"))
         )
         if not dbs:
             continue
-        newest = max(p.stat().st_mtime for p in dbs)
+        newest = max(
+            max(
+                p.stat().st_mtime,
+                Path(f"{p}-wal").stat().st_mtime if Path(f"{p}-wal").is_file() else 0.0,
+            )
+            for p in dbs
+        )
         candidates.append((newest, acct, dbs))
 
     if not candidates:
         raise IngestionError(
-            f"No logged-in WeChat account with db_storage/message/*.db found under {root}",
+            f"No logged-in WeChat account with db_storage/message/message_*.db found under {root}",
             sample={"root_exists": True, "account_candidates": 0},
         )
 
@@ -123,7 +319,7 @@ def inspect_desktop_wechat_client(wechat_dir: str | None = None) -> DesktopClien
 
     return DesktopClientInfo(
         wechat_root=str(root),
-        account_dir=chosen_acct.name,
+        account_path=str(chosen_acct),
         message_dbs=len(chosen_dbs),
         encrypted=encrypted,
         latest_mtime=datetime.fromtimestamp(newest_ts).isoformat(timespec="seconds"),
@@ -131,8 +327,222 @@ def inspect_desktop_wechat_client(wechat_dir: str | None = None) -> DesktopClien
     )
 
 
+def _decode_mac_cell(raw_val: Any) -> str:
+    if raw_val is None:
+        return ""
+    if isinstance(raw_val, str):
+        return raw_val
+    data = bytes(raw_val)
+    if not data:
+        return ""
+    if data.startswith(ZSTD_FRAME_MAGIC) and _stdlib_zstd is not None:
+        try:
+            data = _stdlib_zstd.decompress(data)
+        except Exception:
+            return ""
+    return data.decode("utf-8", errors="replace")
+
+
+def export_desktop_wechat_incremental_json(
+    wechat_dir: str | None,
+    candidate_keys: list[str],
+    dest_json: Path,
+    *,
+    since_ts: int = 0,
+) -> dict[str, Any]:
+    """Decrypt or read local Desktop WeChat 4.x DBs + WAL and write incremental JSON package."""
+    info = inspect_desktop_wechat_client(wechat_dir)
+    db_storage = Path(info.account_path) / "db_storage"
+    msg_dir = db_storage / "message"
+    contact_src = db_storage / "contact" / "contact.db"
+
+    msg_sources = sorted(
+        p
+        for p in msg_dir.glob("*.db")
+        if (p.name.startswith("message_") or p.name.startswith("biz_message_"))
+        and not p.name.endswith(("_fts.db", "_resource.db"))
+    )
+
+    with tempfile.TemporaryDirectory(dir=dest_json.parent, prefix=".wx_dec_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        os.chmod(tmp_dir, 0o700)
+
+        def prepare_db(src_path: Path) -> Path | None:
+            if not src_path.is_file() or src_path.stat().st_size < PAGE_SIZE:
+                return None
+            head = src_path.read_bytes()[: PAGE_SIZE]
+            if head[:16] == SQLITE_PLAIN_HEADER:
+                return src_path
+            for k_hex in candidate_keys:
+                if try_decrypt_wcdb4_page1(head, k_hex):
+                    out_p = tmp_dir / src_path.name
+                    decrypt_wcdb4_file(src_path, k_hex, out_p)
+                    return out_p
+            return None
+
+        contacts_out: list[dict[str, Any]] = []
+        md5_to_wxid: dict[str, str] = {}
+        dec_contact = prepare_db(contact_src) if contact_src.is_file() else None
+        if dec_contact is not None:
+            cconn = sqlite3.connect(dec_contact)
+            cconn.row_factory = sqlite3.Row
+            try:
+                tables = {str(r[0]) for r in cconn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "contact" in tables:
+                    cols = {str(r[1]) for r in cconn.execute("PRAGMA table_info(contact)")}
+                    ucol = "username" if "username" in cols else ("userName" if "userName" in cols else None)
+                    if ucol:
+                        select_cols = [c for c in (ucol, "nick_name", "remark", "alias") if c in cols]
+                        for r in cconn.execute(f"SELECT {', '.join(select_cols)} FROM contact"):
+                            wxid = str(r[ucol] or "").strip()
+                            if not wxid:
+                                continue
+                            nick = str(r["nick_name"] or "").strip() if "nick_name" in r.keys() else ""
+                            rem = str(r["remark"] or "").strip() if "remark" in r.keys() else ""
+                            ali = str(r["alias"] or "").strip() if "alias" in r.keys() else ""
+                            disp = rem or nick or ali or wxid
+                            aliases = [x for x in (nick, rem, ali) if x and x != disp]
+                            kind = "group" if (wxid.endswith("@chatroom") or wxid.endswith("@im.chatroom")) else "person"
+                            contacts_out.append(
+                                {
+                                    "wxid": wxid,
+                                    "name": disp,
+                                    "aliases": list(dict.fromkeys(aliases)),
+                                    "kind": kind,
+                                }
+                            )
+                            md5_to_wxid[hashlib.md5(wxid.encode("utf-8")).hexdigest().lower()] = wxid
+            finally:
+                cconn.close()
+
+        decrypted_msg_dbs: list[Path] = []
+        for msrc in msg_sources:
+            dec = prepare_db(msrc)
+            if dec is not None:
+                decrypted_msg_dbs.append(dec)
+
+        if not decrypted_msg_dbs:
+            raise IngestionError(
+                "None of the Desktop WeChat message_*.db shards matched the stored db_key",
+                sample={"message_db_shards": len(msg_sources), "matched_shards": 0},
+            )
+
+        from beaverlife.extensions.wechat.to_l1 import _format_ios_structured_body
+
+        messages_out: list[dict[str, Any]] = []
+        acct_tag = hashlib.sha256(info.account_path.encode("utf-8")).hexdigest()[:8]
+
+        for mdb in decrypted_msg_dbs:
+            mconn = sqlite3.connect(mdb)
+            mconn.text_factory = bytes
+            mconn.row_factory = sqlite3.Row
+            try:
+                all_tables = {
+                    (r[0].decode("utf-8", errors="replace") if isinstance(r[0], bytes) else str(r[0]))
+                    for r in mconn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                id_to_uname: dict[int, str] = {}
+                if "Name2Id" in all_tables:
+                    ncols = {
+                        (r[1].decode("utf-8") if isinstance(r[1], bytes) else str(r[1]))
+                        for r in mconn.execute("PRAGMA table_info(Name2Id)")
+                    }
+                    u_f = "user_name" if "user_name" in ncols else ("UsrName" if "UsrName" in ncols else None)
+                    if u_f:
+                        for rowid_val, uname_val in mconn.execute(f"SELECT rowid, {u_f} FROM Name2Id"):
+                            u_str = uname_val.decode("utf-8", errors="replace") if isinstance(uname_val, bytes) else str(uname_val or "")
+                            if u_str:
+                                id_to_uname[int(rowid_val)] = u_str
+
+                msg_tables = sorted(t for t in all_tables if t.startswith("Msg_"))
+                for tbl in msg_tables:
+                    chat_md5 = tbl.removeprefix("Msg_").lower()
+                    peer_wxid = md5_to_wxid.get(chat_md5, f"chat_{chat_md5}")
+                    is_group = peer_wxid.endswith("@chatroom") or peer_wxid.endswith("@im.chatroom")
+                    qtbl = '"' + tbl.replace('"', '""') + '"'
+                    tcols = {
+                        (r[1].decode("utf-8") if isinstance(r[1], bytes) else str(r[1]))
+                        for r in mconn.execute(f"PRAGMA table_info({qtbl})")
+                    }
+                    if "create_time" not in tcols:
+                        continue
+                    sel = [
+                        c
+                        for c in (
+                            "local_id",
+                            "server_id",
+                            "local_type",
+                            "create_time",
+                            "real_sender_id",
+                            "message_content",
+                            "compress_content",
+                        )
+                        if c in tcols
+                    ]
+                    where = f" WHERE create_time >= {int(since_ts)}" if since_ts > 0 else ""
+                    for row in mconn.execute(f"SELECT {', '.join(sel)} FROM {qtbl}{where}"):
+                        rkeys = row.keys()
+                        ct = int(row["create_time"] or 0)
+                        if ct <= 0:
+                            continue
+                        iso_time = datetime.fromtimestamp(ct, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+                        local_id = int(row["local_id"] or 0) if "local_id" in rkeys else 0
+                        svr_id = int(row["server_id"] or 0) if "server_id" in rkeys else 0
+                        raw_type = int(row["local_type"] or 1) if "local_type" in rkeys else 1
+                        msg_type = raw_type & 0xFFFFFFFF
+
+                        raw_body = row["compress_content"] if ("compress_content" in rkeys and row["compress_content"]) else (row["message_content"] if "message_content" in rkeys else b"")
+                        body = _decode_mac_cell(raw_body)
+
+                        sender_num = int(row["real_sender_id"] or 0) if "real_sender_id" in rkeys else 0
+                        sender_wxid = id_to_uname.get(sender_num, "")
+                        if is_group and msg_type not in (10000, 10002) and ":\n" in body:
+                            maybe_s, rest = body.split(":\n", 1)
+                            maybe_s = maybe_s.strip()
+                            if maybe_s and " " not in maybe_s and len(maybe_s) <= 64:
+                                if not sender_wxid:
+                                    sender_wxid = maybe_s
+                                body = rest
+
+                        if not sender_wxid:
+                            sender_wxid = peer_wxid
+
+                        body, struct_meta = _format_ios_structured_body(msg_type, body)
+                        msg_uid = (
+                            f"svr_{svr_id}"
+                            if svr_id != 0
+                            else f"{acct_tag}_{chat_md5[:12]}_{local_id}"
+                        )
+                        messages_out.append(
+                            {
+                                "id": msg_uid,
+                                "time": iso_time,
+                                "thread": peer_wxid,
+                                "sender": sender_wxid,
+                                "recipients": [peer_wxid],
+                                "body": body,
+                                "msg_type": msg_type,
+                                "db_file": mdb.name,
+                                **struct_meta,
+                            }
+                        )
+            finally:
+                mconn.close()
+
+    payload = {"contacts": contacts_out, "messages": messages_out}
+    dest_json.parent.mkdir(parents=True, exist_ok=True)
+    dest_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return {
+        "decrypted_dbs": len(decrypted_msg_dbs),
+        "contacts": len(contacts_out),
+        "messages": len(messages_out),
+    }
+
+
 def validate_live_sync_package(sync_path: str | Path) -> dict[str, Any]:
     """Validate an incremental WeChat live sync package (.zip, .json, or .jsonl)."""
+    from beaverlife.extensions.wechat.to_l0 import validate_wechat_zip
+
     path = Path(sync_path).expanduser().resolve()
     if not path.is_file():
         raise IngestionError(
@@ -212,291 +622,3 @@ def validate_live_sync_package(sync_path: str | Path) -> dict[str, Any]:
         meta_out["covered_from"] = min(times)
         meta_out["covered_until"] = max(times)
     return meta_out
-
-
-class WechatLiveToL0(SourceExtension):
-    """Multi-step state machine for ongoing incremental sync from a logged-in desktop WeChat client."""
-
-    name = "wechat-live -> L0"
-    input = "source:wechat-live"
-    output = "L0:wechat-live"
-    version = "0.1.0"
-    title = "WeChat Live"
-    description = "Ongoing incremental messages and contacts from a logged-in desktop WeChat client."
-    icon = "wechat"
-    group = "Message"
-    initial_state = "await_desktop_login"
-    steps = (
-        StepSpec("await_desktop_login", "Desktop Login"),
-        StepSpec("await_db_key", "Database Key"),
-        StepSpec("await_sync", "Incremental Sync", states=("await_sync", "syncing")),
-        StepSpec("done", "Synced"),
-    )
-
-    def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
-        has_key = bool(ctx.credentials.get("db_key"))
-        match state:
-            case "await_desktop_login":
-                return StateView(
-                    category="waiting",
-                    progress="1/3",
-                    hint=(
-                        "Ensure macOS Desktop WeChat is logged in locally, then call check_client "
-                        "to verify xwechat_files databases. If an incremental sync file is already exported, "
-                        "call skip_to_sync or import_sync directly."
-                    ),
-                    actions=[
-                        ActionSpec(
-                            name="check_client",
-                            description="Inspect local macOS Desktop WeChat xwechat_files directory",
-                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
-                        ),
-                        ActionSpec(
-                            name="skip_to_sync",
-                            description="Jump directly to step 3 when an incremental sync file is ready",
-                            params={"sync_path": "Optional local path to incremental .jsonl/.json/.zip"},
-                        ),
-                        ActionSpec(
-                            name="import_sync",
-                            description="Directly import an incremental WeChat sync package (.jsonl, .json, or .zip)",
-                            params={"sync_path": "Local path to incremental sync file"},
-                        ),
-                    ],
-                )
-            case "await_db_key":
-                proc_note = "running" if data.get("process_running") else "offline on this host"
-                key_note = (
-                    "Credential db_key is stored; call verify_key to advance to incremental sync."
-                    if has_key
-                    else (
-                        "Ask the user to store the local SQLCipher hex key out-of-band via "
-                        "'beaverlife auth set wechat-live db_key' (never in chat), then call verify_key; "
-                        "or call import_sync with a pre-decrypted incremental package."
-                    )
-                )
-                return StateView(
-                    category="waiting",
-                    progress="2/3",
-                    hint=(
-                        f"Detected desktop WeChat account ({data.get('message_dbs', 0)} encrypted DB shards, "
-                        f"updated {data.get('latest_mtime', '?')}, client {proc_note}). {key_note}"
-                    ),
-                    actions=[
-                        ActionSpec(
-                            name="verify_key",
-                            description="Verify out-of-band db_key stored in local credentials",
-                            params={},
-                        ),
-                        ActionSpec(
-                            name="skip_to_sync",
-                            description="Advance to step 3 for pre-decrypted incremental sync packages",
-                            params={"sync_path": "Optional local path to incremental .jsonl/.json/.zip"},
-                        ),
-                        ActionSpec(
-                            name="import_sync",
-                            description="Import a pre-decrypted incremental sync package (.jsonl, .json, or .zip)",
-                            params={"sync_path": "Local path to incremental sync file"},
-                        ),
-                        ActionSpec(
-                            name="check_client",
-                            description="Re-scan local Desktop WeChat directory",
-                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
-                        ),
-                    ],
-                )
-            case "await_sync":
-                staged = data.get("sync_path")
-                staged_note = f" (staged: {staged})" if staged else ""
-                return StateView(
-                    category="waiting",
-                    progress="3/3",
-                    hint=(
-                        f"Ready for incremental WeChat Live sync{staged_note}. "
-                        "Call import_sync with sync_path to append new messages into L0 and update L1 and search."
-                    ),
-                    actions=[
-                        ActionSpec(
-                            name="import_sync",
-                            description="Validate and store incremental sync package into L0 and L1",
-                            params={"sync_path": "Local path to incremental .jsonl/.json/.zip"},
-                        ),
-                        ActionSpec(
-                            name="check_client",
-                            description="Re-check local Desktop WeChat client status",
-                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
-                        ),
-                    ],
-                )
-            case "syncing":
-                return StateView(
-                    category="running",
-                    progress="3/3",
-                    hint="Appending incremental WeChat Live package into L0 and updating L1...",
-                    actions=[],
-                )
-            case "done":
-                until = data.get("covered_until")
-                watermark = f", covered until {until}" if until else ""
-                return StateView(
-                    category="idle",
-                    progress="3/3",
-                    hint=f"WeChat Live synced ({data.get('last_l0_ref', 'ok')}{watermark}).",
-                    actions=[
-                        ActionSpec(
-                            name="import_sync",
-                            description="Append another incremental WeChat Live sync package",
-                            params={"sync_path": "Local path to incremental .jsonl/.json/.zip"},
-                        ),
-                        ActionSpec(
-                            name="skip_to_sync",
-                            description="Prepare next incremental sync step",
-                            params={"sync_path": "Optional local path to incremental sync file"},
-                        ),
-                        ActionSpec(
-                            name="check_client",
-                            description="Re-inspect local Desktop WeChat directory",
-                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
-                        ),
-                    ],
-                )
-            case _:
-                raise IngestionError(f"Unknown WeChat Live state: {state!r}")
-
-    def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
-        match (state, action):
-            case ("await_desktop_login" | "await_db_key" | "await_sync" | "done", "check_client"):
-                info = inspect_desktop_wechat_client(params.get("wechat_dir"))
-                ctx.data.update(
-                    wechat_root=info.wechat_root,
-                    message_dbs=info.message_dbs,
-                    encrypted=info.encrypted,
-                    latest_mtime=info.latest_mtime,
-                    process_running=info.process_running,
-                )
-                if not info.encrypted or bool(ctx.credentials.get("db_key")):
-                    return "await_sync"
-                return "await_db_key"
-
-            case ("await_db_key", "verify_key"):
-                raw_key = (ctx.credentials.get("db_key") or "").strip()
-                if not raw_key:
-                    raise IngestionError(
-                        "Missing db_key credential; ask the user to run 'beaverlife auth set wechat-live db_key' locally",
-                        sample={"has_db_key": False},
-                    )
-                cleaned = raw_key.removeprefix("0x").removeprefix("0X")
-                if not HEX_KEY_RE.match(cleaned):
-                    raise IngestionError(
-                        "db_key must be a 64-char (32-byte key) or 96-char (key+salt) hex string",
-                        sample={"has_db_key": True, "hex_length": len(cleaned)},
-                    )
-                ctx.data["key_verified"] = True
-                return "await_sync"
-
-            case ("await_desktop_login" | "await_db_key" | "done", "skip_to_sync"):
-                maybe_sync = params.get("sync_path")
-                if isinstance(maybe_sync, str) and maybe_sync.strip():
-                    ctx.data["sync_path"] = str(Path(maybe_sync).expanduser().resolve())
-                return "await_sync"
-
-            case ("await_desktop_login" | "await_db_key" | "await_sync" | "done", "import_sync"):
-                sync_path = params.get("sync_path") or ctx.data.get("sync_path")
-                if not sync_path or not isinstance(sync_path, str):
-                    raise IngestionError(
-                        "import_sync requires a non-empty 'sync_path' parameter",
-                        sample={"missing_param": "sync_path"},
-                    )
-                meta = validate_live_sync_package(sync_path)
-                ctx.transition("syncing")
-                mime = "application/zip" if meta.get("sync_format") == "zip" else "application/json"
-                l0 = ctx.put_l0_file(sync_path, mime_type=mime, metadata=meta)
-                ctx.data["last_l0_ref"] = l0.ref
-                ctx.data["last_entry_count"] = meta.get("entry_count", 0)
-                if meta.get("covered_until"):
-                    ctx.data["covered_until"] = meta["covered_until"]
-                ctx.data.pop("sync_path", None)
-                return "done"
-
-            case _:
-                raise IngestionError(f"Unsupported transition ({state!r}, {action!r})")
-
-    def read_blob(
-        self,
-        ctx: SourceContext,
-        record: L0Record,
-        inner_path: str | None = None,
-    ) -> tuple[bytes, str]:
-        blob_path = ctx.l0_blob_path(record)
-        if blob_path is None or not blob_path.is_file():
-            raise IngestionError(f"L0 sync blob missing on disk for {record.ref}")
-        if inner_path is None:
-            return blob_path.read_bytes(), record.mime_type or "application/octet-stream"
-        if not zipfile.is_zipfile(blob_path):
-            raise IngestionError(f"L0 record {record.ref} is not a ZIP archive containing {inner_path!r}")
-
-        norm = PurePosixPath(inner_path.lstrip("/"))
-        if ".." in norm.parts:
-            raise IngestionError("Path traversal in archive inner_path is forbidden")
-        rel = norm.as_posix()
-        with zipfile.ZipFile(blob_path, "r") as zf:
-            names = set(zf.namelist())
-            chosen: str | None = None
-            if rel in names:
-                chosen = rel
-            else:
-                _, prefix = find_zip_member(zf, ALL_MANIFESTS)
-                if prefix and f"{prefix}{rel}" in names:
-                    chosen = f"{prefix}{rel}"
-            if chosen is None:
-                raise IngestionError(
-                    f"Attachment {rel!r} not found inside {record.ref}",
-                    sample={"requested_inner_path": PurePosixPath(rel).name},
-                )
-            return zf.read(chosen), mimetypes.guess_type(rel)[0] or "application/octet-stream"
-
-
-class WechatLiveToL1(TransformExtension):
-    """Normalize L0:wechat-live incremental sync packages into canonical primitives."""
-
-    name = "L0:wechat-live -> L1"
-    input = "L0:wechat-live"
-    output = "L1"
-    version = "0.1.0"
-
-    def run(self, ctx: TransformContext) -> None:
-        for l0 in ctx.l0_records():
-            blob_path = ctx.l0_blob_path(l0)
-            if blob_path is None or not blob_path.is_file():
-                raise IngestionError(f"Missing L0 sync package for {l0.ref}")
-
-            if zipfile.is_zipfile(blob_path):
-                with zipfile.ZipFile(blob_path, "r") as zf:
-                    msg_member, _ = find_zip_member(zf, JSON_MANIFESTS)
-                    if msg_member is None:
-                        raise IngestionError(
-                            f"Live sync archive {l0.ref} must contain messages.json or messages.jsonl"
-                        )
-                    parse_wechat_json_zip(ctx, l0, zf, source="wechat-live")
-                continue
-
-            text = blob_path.read_text("utf-8")
-            raw_contacts: list[Any] = []
-            if (l0.filename or "").lower().endswith(".jsonl") or l0.metadata.get("sync_format") == "jsonl":
-                records = [json.loads(line) for line in text.splitlines() if line.strip()]
-            else:
-                parsed = json.loads(text)
-                if isinstance(parsed, dict):
-                    records = parsed.get("messages", [])
-                    if isinstance(parsed.get("contacts"), list):
-                        raw_contacts = parsed["contacts"]
-                else:
-                    records = parsed
-            if not isinstance(records, list):
-                raise IngestionError(f"Sync package {l0.ref} did not decode to a message list")
-            parse_wechat_json_records(
-                ctx,
-                l0,
-                records,
-                raw_contacts=raw_contacts,
-                source="wechat-live",
-            )

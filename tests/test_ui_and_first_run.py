@@ -13,7 +13,8 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from beaverlife.core.kernel import init_home
+from beaverlife.core.kernel import Kernel, init_home
+from beaverlife.extensions import register_builtin_extensions
 from beaverlife.ui import create_ui_server
 
 
@@ -46,12 +47,11 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertFalse(welcome["initialized"])
             self.assertEqual(welcome["origin"], "uninitialized")
             self.assertFalse((fake_home / ".beaverlife").exists())
+            self.assertEqual(len(welcome["sources"]), 1)
             self.assertEqual(welcome["sources"][0]["source"], "wechat")
-            self.assertEqual(welcome["sources"][0]["title"], "WeChat History")
-            self.assertEqual(welcome["sources"][1]["source"], "wechat-live")
-            self.assertEqual(welcome["sources"][1]["title"], "WeChat Live")
+            self.assertEqual(welcome["sources"][0]["title"], "WeChat")
+            self.assertEqual(welcome["pipelines"], [])
             self.assertEqual(len(welcome["sources"][0]["steps"]), 4)
-            self.assertEqual(len(welcome["sources"][1]["steps"]), 4)
 
             # 2. Start minimal Web UI against uninitialized config
             old_home = os.environ.get("HOME")
@@ -68,10 +68,11 @@ class UiAndFirstRunTest(unittest.TestCase):
                     html = resp.read().decode("utf-8")
                 self.assertIn("<title>Life Tracker</title>", html)
                 self.assertIn("Life Tracker", html)
+                self.assertIn("Pipelines", html)
                 self.assertIn("Data Sources", html)
-                self.assertIn("WeChat History", html)
-                self.assertIn("WeChat Live", html)
-                self.assertIn("sm-box", html)
+                self.assertIn("src-tile", html)
+                self.assertIn("data-prompt=", html)
+                self.assertIn("WeChat", html)
                 self.assertIn("/welcome/", html)
 
                 with urlopen(f"{base}/api/sources") as resp:
@@ -81,18 +82,15 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn("github.com/daya0576/beaverlife", api_first["repo_url"])
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
                 self.assertEqual(api_first["sources"][0]["group"], "Message")
+                self.assertEqual(api_first["pipelines"], [])
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
                     md_first = resp.read().decode("utf-8")
                 self.assertIn("First run — storage directory has NOT been initialized yet.", md_first)
                 self.assertIn('beaverlife init "<data_dir>"', md_first)
+                self.assertIn("beaverlife start wechat", md_first)
                 self.assertIn("State machine:", md_first)
-
-                with urlopen(f"{base}/welcome/wechat-live.md") as resp:
-                    md_live = resp.read().decode("utf-8")
-                self.assertIn("WeChat Live Ingestion Guide", md_live)
-                self.assertIn("Desktop Login", md_live)
 
                 with self.assertRaises(HTTPError) as ctx:
                     urlopen(f"{base}/welcome/nonexistent.md")
@@ -107,10 +105,27 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertTrue((ssd_data / "core.db").is_file())
                 self.assertEqual(cfg_path.stat().st_mode & 0o777, 0o600)
 
+                kernel = Kernel(ssd_data)
+                try:
+                    register_builtin_extensions(kernel)
+                    p1 = kernel.start_pipeline("wechat", {"mode": "history"})
+                    p2 = kernel.start_pipeline("wechat", {"mode": "live"})
+                    self.assertEqual(p1["pipeline_id"], "wechat-1")
+                    self.assertEqual(p2["pipeline_id"], "wechat-2")
+                finally:
+                    kernel.close()
+
                 with urlopen(f"{base}/api/sources") as resp:
                     api_ready = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(api_ready["initialized"])
                 self.assertEqual(Path(api_ready["home"]), ssd_data.resolve())
+                self.assertEqual([p["pipeline_id"] for p in api_ready["pipelines"]], ["wechat-2", "wechat-1"])
+
+                with urlopen(f"{base}/") as resp:
+                    html_ready = resp.read().decode("utf-8")
+                self.assertIn("WeChat · History Archive", html_ready)
+                self.assertIn("WeChat · Desktop Live", html_ready)
+                self.assertIn("sm-box", html_ready)
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
                     md_ready = resp.read().decode("utf-8")

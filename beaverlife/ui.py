@@ -164,6 +164,7 @@ def build_snapshot(
                 "l1_by_type": {},
             },
             "sources": sources,
+            "pipelines": [],
         }
 
     kernel = Kernel(home=res.home)
@@ -184,6 +185,7 @@ def build_snapshot(
                 "l1_by_type": kernel.store.count_l1_by_type(),
             },
             "sources": kernel.list_sources(),
+            "pipelines": kernel.list_pipelines(),
         }
     finally:
         kernel.close()
@@ -273,12 +275,14 @@ def render_welcome_markdown(
 
     lines.extend(
         [
-            "Execute the ingestion state machine strictly through the CLI:",
+            "Each ingestion run is an independent persisted pipeline instance. Start a new pipeline run (or inspect existing ones) strictly through the CLI:",
             "",
             "```bash",
-            f"{cli_cmd} status {src_id}",
-            f"{cli_cmd} act {src_id} <action> [-p key=value]",
-            f"{cli_cmd} inspect {src_id}",
+            f"{cli_cmd} pipelines --source {src_id}",
+            f"{cli_cmd} start {src_id} [-p mode=history|live]",
+            f"{cli_cmd} status <pipeline_id>",
+            f"{cli_cmd} act <pipeline_id> <action> [-p key=value]",
+            f"{cli_cmd} inspect <pipeline_id>",
             "```",
             "",
             "1. Run `status` and translate `hint` into clear, friendly instructions for the user.",
@@ -347,22 +351,20 @@ def _fmt_bytes(num_bytes: Any) -> str:
     return f"{b:.1f} {units[idx]}" if b >= 10 else f"{b:.2f} {units[idx]}"
 
 
-def _render_status(snap: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
-    if not snap.get("initialized"):
-        return ("Not initialized", "")
-    cat = src.get("category")
-    prog = _esc(src.get("progress") or "")
-    l0_cnt = int(src.get("l0_count") or 0)
-    l1_cnt = int(src.get("l1_count") or 0)
+def _render_pipeline_status(pipe: dict[str, Any]) -> tuple[str, str]:
+    cat = pipe.get("category")
+    prog = _esc(pipe.get("progress") or "")
+    state = str(pipe.get("state") or "")
+    l0_cnt = int(pipe.get("l0_count") or 0)
+    l0_bytes = int(pipe.get("l0_bytes") or 0)
     if cat == "failed":
         return ("Failed", "err")
     if cat == "running":
-        return (f"Importing · {prog}", "active")
-    if cat == "idle" and (l1_cnt > 0 or l0_cnt > 0):
-        unit = "record" if l1_cnt == 1 else "records"
-        return (f"Imported · {_count_html(l1_cnt)} {unit}", "ok")
-    if l0_cnt == 0 and prog.startswith("1/"):
-        return ("Not imported", "")
+        return (f"Running · {prog}", "active")
+    if cat == "idle":
+        label = "Synced" if state == "live_done" else "Completed"
+        size_note = f" · {_esc(_fmt_bytes(l0_bytes))}" if l0_cnt > 0 and l0_bytes > 0 else ""
+        return (f"{label}{size_note}", "ok")
     return (f"In progress · {prog}", "active")
 
 
@@ -373,15 +375,13 @@ def _render_source_icon(src: dict[str, Any]) -> str:
     return f'<div class="{cls}">{svg}</div>'
 
 
-def _render_pipeline_box(snap: dict[str, Any], src: dict[str, Any]) -> str:
-    steps: list[dict[str, Any]] = list(src.get("steps") or [])
-    pipe: list[dict[str, Any]] = list(src.get("pipeline") or [])
-    if not steps and not pipe:
-        return ""
-    initialized = bool(snap.get("initialized"))
+def _render_pipeline_card(pipe: dict[str, Any]) -> str:
+    steps: list[dict[str, Any]] = list(pipe.get("steps") or [])
+    flow: list[dict[str, Any]] = list(pipe.get("pipeline") or [])
+    st_html, st_cls = _render_pipeline_status(pipe)
     step_parts: list[str] = []
     for i, step in enumerate(steps):
-        raw_status = str(step.get("status") or "pending") if initialized else "pending"
+        raw_status = str(step.get("status") or "pending")
         badge = "&#10003;" if raw_status == "done" else ("!" if raw_status == "failed" else str(i + 1))
         sep = '<span class="sm-arrow" aria-hidden="true">&rarr;</span>' if i < len(steps) - 1 else ""
         label = _esc(step.get("label") or step.get("id"))
@@ -391,20 +391,37 @@ def _render_pipeline_box(snap: dict[str, Any], src: dict[str, Any]) -> str:
             f"<span>{label}</span>"
             f"</span>{sep}"
         )
-    flow_label = " → ".join(str(p.get("name")) for p in pipe if p.get("name"))
-    l0_cnt = int(src.get("l0_count") or 0)
-    l0_bytes = int(src.get("l0_bytes") or 0)
-    state = src.get("state") or ("idle" if initialized else "uninitialized")
+    flow_label = " → ".join(str(p.get("name")) for p in flow if p.get("name"))
+    l0_cnt = int(pipe.get("l0_count") or 0)
+    l0_bytes = int(pipe.get("l0_bytes") or 0)
+    state = pipe.get("state") or "idle"
     state_html = f"state: {_esc(state)}"
-    if initialized and l0_cnt > 0:
+    if l0_cnt > 0:
         state_html += f" · {_count_html(l0_cnt)} L0 ({_fmt_bytes(l0_bytes)})"
+    hint = str(pipe.get("hint") or "").strip()
+    hint_html = f'<p class="src-desc">{_esc(hint)}</p>' if hint else ""
     steps_html = f'<div class="sm-steps">{"".join(step_parts)}</div>' if step_parts else ""
     return (
-        f'<div class="sm-box">{steps_html}'
+        '<div class="panel">'
+        '<div class="src-head">'
+        '<div class="src-ident">'
+        f"{_render_source_icon(pipe)}"
+        '<div class="src-meta">'
+        '<div class="src-title-wrap">'
+        f'<span class="src-title">{_esc(pipe.get("title") or pipe.get("source"))}</span>'
+        f'<code class="src-slug">{_esc(pipe.get("pipeline_id"))}</code>'
+        "</div>"
+        f"{hint_html}"
+        "</div>"
+        "</div>"
+        f'<span class="status {st_cls}">{st_html}</span>'
+        "</div>"
+        f'<div class="sm-box" style="margin-bottom:0">{steps_html}'
         '<div class="sm-foot">'
         f'<span class="sm-flow">{_esc(flow_label)}</span>'
         f'<span class="sm-state">{state_html}</span>'
         "</div></div>"
+        "</div>"
     )
 
 
@@ -420,6 +437,7 @@ def _build_prompt(snap: dict[str, Any], src: dict[str, Any], origin: str | None)
 
 def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[str, str]:
     sources: list[dict[str, Any]] = list(snapshot.get("sources") or [])
+    pipelines: list[dict[str, Any]] = list(snapshot.get("pipelines") or [])
     totals: dict[str, Any] = dict(snapshot.get("totals") or {})
     by_type: dict[str, Any] = dict(totals.get("l1_by_type") or {})
     initialized = bool(snapshot.get("initialized"))
@@ -467,47 +485,25 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
             "</tr>"
         )
 
-    prompt_idx = 0
     group_blocks: list[str] = []
     for prim in VALID_PRIMITIVE_TYPES:
         group_items = [s for s in sources if (s.get("group") or "Message") == prim]
-        prim_records = int(by_type.get(prim) or 0)
         src_word = "source" if len(group_items) == 1 else "sources"
         count_html = f"{_count_html(len(group_items))} {src_word}"
-        if initialized and prim_records > 0:
-            count_html += f" · {_count_html(prim_records)} records"
 
         if group_items:
-            cards: list[str] = []
+            tiles: list[str] = []
             for src in group_items:
-                idx = prompt_idx
-                prompt_idx += 1
-                st_html, st_cls = _render_status(snapshot, src)
                 prompt = _build_prompt(snapshot, src, origin)
-                desc_html = f'<p class="src-desc">{_esc(src["description"])}</p>' if src.get("description") else ""
-                cards.append(
-                    '<div class="panel">'
-                    '<div class="src-head">'
-                    '<div class="src-ident">'
+                title = _esc(src.get("title") or src["source"])
+                tiles.append(
+                    f'<button class="src-tile" type="button" data-source="{_esc(src["source"])}" data-prompt="{_esc(prompt)}" aria-label="Copy import prompt for {title}">'
                     f"{_render_source_icon(src)}"
-                    '<div class="src-meta">'
-                    '<div class="src-title-wrap">'
-                    f'<span class="src-title">{_esc(src.get("title") or src["source"])}</span>'
-                    f'<code class="src-slug">{_esc(src["source"])}</code>'
-                    "</div>"
-                    f"{desc_html}"
-                    "</div>"
-                    "</div>"
-                    f'<span class="status {st_cls}">{st_html}</span>'
-                    "</div>"
-                    f"{_render_pipeline_box(snapshot, src)}"
-                    '<div class="prompt-row">'
-                    f'<code class="prompt-text" id="p-{idx}" data-source="{_esc(src["source"])}">{_esc(prompt)}</code>'
-                    f'<button class="copy-btn" type="button" data-idx="{idx}">Copy</button>'
-                    "</div>"
-                    "</div>"
+                    f'<span class="tile-name">{title}</span>'
+                    '<span class="tile-feedback" aria-hidden="true">Copied</span>'
+                    "</button>"
                 )
-            body_html = "".join(cards)
+            body_html = f'<div class="src-grid">{"".join(tiles)}</div>'
         else:
             body_html = f'<div class="group-empty">No {_esc(prim.lower())} sources registered yet.</div>'
 
@@ -521,8 +517,18 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
             "</div>"
         )
 
+    if pipelines:
+        pipelines_html = "".join(_render_pipeline_card(p) for p in pipelines)
+    else:
+        pipelines_html = (
+            '<div class="group-empty">'
+            "No ingestion pipelines yet. Click a source in Data Sources to copy its onboarding prompt."
+            "</div>"
+        )
+
     return {
         "ver_label": f"v{_esc(snapshot.get('version') or __version__)}",
+        "nav_pipe_count": _count_html(len(pipelines)),
         "nav_src_count": _count_html(len(sources)),
         "home_sub": "Personal context store overview."
         if initialized
@@ -530,9 +536,9 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
         "overview_card": overview_html,
         "metrics_grid": metrics_html,
         "type_table": "".join(type_rows),
-        "sources_sub": "Copy a prompt into your local AI agent to guide ingestion."
-        if initialized
-        else "First run: copy a prompt below into your local AI agent to pick a storage directory and start importing.",
+        "pipelines_sub": "Independent ingestion pipeline runs and state machine progress.",
+        "pipelines_list": pipelines_html,
+        "sources_sub": "Click a data source to copy its AI agent import prompt.",
         "sources_list": "".join(group_blocks),
     }
 
@@ -548,7 +554,7 @@ _HTML_TEMPLATE = """<!doctype html>
 <link rel="expect" href="#layout-end" blocking="render">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23fafafa'/%3E%3C/svg%3E">
 <script>
-document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : "home");
+document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : (location.hash === "#pipelines" ? "pipelines" : "home"));
 </script>
 <style>
 :root{
@@ -590,11 +596,17 @@ body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",Ari
 a{color:inherit;text-decoration:none}
 code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 
-html[data-tab="home"] #tab-sources{display:none}
-html[data-tab="sources"] #tab-home{display:none}
+html[data-tab="home"] #tab-pipelines,
+html[data-tab="home"] #tab-sources,
+html[data-tab="pipelines"] #tab-home,
+html[data-tab="pipelines"] #tab-sources,
+html[data-tab="sources"] #tab-home,
+html[data-tab="sources"] #tab-pipelines{display:none}
 html[data-tab="home"] .tab-btn[data-tab="home"],
+html[data-tab="pipelines"] .tab-btn[data-tab="pipelines"],
 html[data-tab="sources"] .tab-btn[data-tab="sources"]{background:var(--active-bg);color:var(--fg);font-weight:500}
 html[data-tab="home"] .tab-btn[data-tab="home"] .tab-left svg,
+html[data-tab="pipelines"] .tab-btn[data-tab="pipelines"] .tab-left svg,
 html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
 
 .layout{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}
@@ -681,11 +693,13 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
 .sm-flow{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}
 .sm-state{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:nowrap}
 
-.prompt-row{display:flex;align-items:center;gap:10px;background:var(--code-bg);border:1px solid var(--border-soft);padding:8px 9px 8px 12px;border-radius:6px}
-.prompt-text{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
-.copy-btn{flex-shrink:0;border:1px solid var(--border);background:var(--surface);color:var(--fg);font:500 12px/1 inherit;padding:7px 12px;border-radius:5px;cursor:pointer}
-.copy-btn:hover{border-color:var(--fg)}
-.copy-btn.copied{border-color:var(--ok);color:var(--ok)}
+.src-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.src-tile{display:flex;align-items:center;gap:12px;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:13px 15px;color:var(--fg);font:inherit;cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
+.src-tile:hover{border-color:var(--fg);background:var(--hover-bg)}
+.src-tile.copied{border-color:var(--ok)}
+.tile-name{font-size:14.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile-feedback{font-size:11.5px;font-weight:500;color:var(--ok);opacity:0;transition:opacity .15s;flex-shrink:0}
+.src-tile.copied .tile-feedback{opacity:1}
 
 @media (max-width:780px){
   .layout{grid-template-columns:1fr}
@@ -712,6 +726,13 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
           <span>Home</span>
         </span>
       </button>
+      <button class="tab-btn" type="button" data-tab="pipelines">
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9"/><path d="M6.5 8.2 10.6 15.8"/><path d="M17.5 8.2 13.4 15.8"/></svg>
+          <span>Pipelines</span>
+        </span>
+        <span class="tab-count" id="nav-pipe-count">__SSR_NAV_PIPE_COUNT__</span>
+      </button>
       <button class="tab-btn" type="button" data-tab="sources">
         <span class="tab-left">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
@@ -737,6 +758,14 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
       <div class="panel" style="margin-top:12px;padding-top:10px;padding-bottom:10px">
         <table class="type-table" id="type-table" aria-label="Records by primitive type">__SSR_TYPE_TABLE__</table>
       </div>
+    </section>
+
+    <section id="tab-pipelines">
+      <header class="page-head">
+        <h1>Pipelines</h1>
+        <p class="page-sub" id="pipelines-sub">__SSR_PIPELINES_SUB__</p>
+      </header>
+      <div id="pipelines-list">__SSR_PIPELINES_LIST__</div>
     </section>
 
     <section id="tab-sources">
@@ -795,8 +824,14 @@ function fmtBytes(bytes) {
   return (i === 0 ? val.toFixed(0) : val.toFixed(val >= 10 ? 1 : 2)) + " " + units[i];
 }
 
+function tabFromHash() {
+  if (location.hash === "#sources") return "sources";
+  if (location.hash === "#pipelines") return "pipelines";
+  return "home";
+}
+
 function setTab(tab) {
-  const next = tab === "sources" ? "sources" : "home";
+  const next = (tab === "sources" || tab === "pipelines") ? tab : "home";
   document.documentElement.setAttribute("data-tab", next);
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
@@ -808,7 +843,7 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 });
 window.addEventListener("hashchange", () => {
-  document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : "home");
+  document.documentElement.setAttribute("data-tab", tabFromHash());
 });
 
 document.getElementById("app-main").addEventListener("click", e => {
@@ -817,17 +852,13 @@ document.getElementById("app-main").addEventListener("click", e => {
     setTab(jumpBtn.dataset.jump);
     return;
   }
-  const copyBtn = e.target.closest(".copy-btn");
-  if (copyBtn) {
-    const code = document.getElementById("p-" + copyBtn.dataset.idx);
-    if (!code) return;
-    copyText(code.textContent || "").then(() => {
-      copyBtn.textContent = "Copied";
-      copyBtn.classList.add("copied");
+  const tile = e.target.closest(".src-tile");
+  if (tile) {
+    copyText(tile.dataset.prompt || "").then(() => {
+      tile.classList.add("copied");
       setTimeout(() => {
-        copyBtn.textContent = "Copy";
-        copyBtn.classList.remove("copied");
-      }, 1500);
+        tile.classList.remove("copied");
+      }, 1400);
     });
   }
 });
@@ -841,13 +872,27 @@ function buildPrompt(snap, src) {
   return "Read " + url + " and help me import my " + (src.title || src.source) + " data.";
 }
 
-function renderPipelineBox(snap, src) {
-  const steps = Array.isArray(src.steps) ? src.steps : [];
-  const pipe = Array.isArray(src.pipeline) ? src.pipeline : [];
-  if (!steps.length && !pipe.length) return "";
+function renderPipelineStatus(pipe) {
+  if (pipe.category === "failed") {
+    return { html: "Failed", cls: "err" };
+  }
+  if (pipe.category === "running") {
+    return { html: "Running · " + esc(pipe.progress), cls: "active" };
+  }
+  if (pipe.category === "idle") {
+    const label = pipe.state === "live_done" ? "Synced" : "Completed";
+    const sizeNote = (pipe.l0_count > 0 && pipe.l0_bytes > 0) ? " · " + esc(fmtBytes(pipe.l0_bytes)) : "";
+    return { html: label + sizeNote, cls: "ok" };
+  }
+  return { html: "In progress · " + esc(pipe.progress), cls: "active" };
+}
 
+function renderPipelineCard(pipe) {
+  const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
+  const flow = Array.isArray(pipe.pipeline) ? pipe.pipeline : [];
+  const st = renderPipelineStatus(pipe);
   const stepsHtml = steps.map((step, i) => {
-    const rawStatus = snap.initialized ? String(step.status || "pending") : "pending";
+    const rawStatus = String(step.status || "pending");
     const badge = rawStatus === "done"
       ? "&#10003;"
       : (rawStatus === "failed" ? "!" : String(i + 1));
@@ -859,41 +904,36 @@ function renderPipelineBox(snap, src) {
       "</span>" + sep
     );
   }).join("");
-
-  const flowLabel = pipe.map(p => p.name).filter(Boolean).join(" → ");
-  let stateHtml = "state: " + esc(src.state || (snap.initialized ? "idle" : "uninitialized"));
-  if (snap.initialized && src.l0_count > 0) {
-    stateHtml += " · " + countHtml(src.l0_count) + " L0 (" + fmtBytes(src.l0_bytes) + ")";
+  const flowLabel = flow.map(p => p.name).filter(Boolean).join(" → ");
+  let stateHtml = "state: " + esc(pipe.state || "idle");
+  if (pipe.l0_count > 0) {
+    stateHtml += " · " + countHtml(pipe.l0_count) + " L0 (" + fmtBytes(pipe.l0_bytes) + ")";
   }
-
+  const hint = String(pipe.hint || "").trim();
   return (
-    '<div class="sm-box">' +
-      (stepsHtml ? '<div class="sm-steps">' + stepsHtml + "</div>" : "") +
-      '<div class="sm-foot">' +
-        '<span class="sm-flow">' + esc(flowLabel) + "</span>" +
-        '<span class="sm-state">' + stateHtml + "</span>" +
+    '<div class="panel">' +
+      '<div class="src-head">' +
+        '<div class="src-ident">' +
+          renderSourceIcon(pipe) +
+          '<div class="src-meta">' +
+            '<div class="src-title-wrap">' +
+              '<span class="src-title">' + esc(pipe.title || pipe.source) + "</span>" +
+              '<code class="src-slug">' + esc(pipe.pipeline_id) + "</code>" +
+            "</div>" +
+            (hint ? '<p class="src-desc">' + esc(hint) + "</p>" : "") +
+          "</div>" +
+        "</div>" +
+        '<span class="status ' + st.cls + '">' + st.html + "</span>" +
+      "</div>" +
+      '<div class="sm-box" style="margin-bottom:0">' +
+        (stepsHtml ? '<div class="sm-steps">' + stepsHtml + "</div>" : "") +
+        '<div class="sm-foot">' +
+          '<span class="sm-flow">' + esc(flowLabel) + "</span>" +
+          '<span class="sm-state">' + stateHtml + "</span>" +
+        "</div>" +
       "</div>" +
     "</div>"
   );
-}
-
-function renderStatus(snap, src) {
-  if (!snap.initialized) {
-    return { html: "Not initialized", cls: "" };
-  }
-  if (src.category === "failed") {
-    return { html: "Failed", cls: "err" };
-  }
-  if (src.category === "running") {
-    return { html: "Importing · " + esc(src.progress), cls: "active" };
-  }
-  if (src.category === "idle" && (src.l1_count > 0 || src.l0_count > 0)) {
-    return { html: "Imported · " + countHtml(src.l1_count) + (src.l1_count === 1 ? " record" : " records"), cls: "ok" };
-  }
-  if (src.l0_count === 0 && /^1\\//.test(String(src.progress || ""))) {
-    return { html: "Not imported", cls: "" };
-  }
-  return { html: "In progress · " + esc(src.progress), cls: "active" };
 }
 
 function copyText(text) {
@@ -916,6 +956,7 @@ function copyText(text) {
 
 function render(snap) {
   const list = Array.isArray(snap.sources) ? snap.sources : [];
+  const pipelines = Array.isArray(snap.pipelines) ? snap.pipelines : [];
   const totals = snap.totals || {};
   const byType = totals.l1_by_type || {};
   const importedSources = snap.initialized
@@ -923,6 +964,7 @@ function render(snap) {
     : 0;
 
   document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
+  document.getElementById("nav-pipe-count").innerHTML = countHtml(pipelines.length);
   document.getElementById("nav-src-count").innerHTML = countHtml(list.length);
   document.getElementById("home-sub").textContent = snap.initialized
     ? "Personal context store overview."
@@ -961,45 +1003,28 @@ function render(snap) {
     );
   }).join("");
 
-  document.getElementById("sources-sub").textContent = snap.initialized
-    ? "Copy a prompt into your local AI agent to guide ingestion."
-    : "First run: copy a prompt below into your local AI agent to pick a storage directory and start importing.";
+  document.getElementById("pipelines-list").innerHTML = pipelines.length
+    ? pipelines.map(renderPipelineCard).join("")
+    : '<div class="group-empty">No ingestion pipelines yet. Click a source in Data Sources to copy its onboarding prompt.</div>';
 
-  let promptIdx = 0;
+  document.getElementById("sources-sub").textContent = "Click a data source to copy its AI agent import prompt.";
+
   const sourcesRoot = document.getElementById("sources-list");
   sourcesRoot.innerHTML = PRIMITIVES.map(prim => {
     const groupItems = list.filter(s => (s.group || "Message") === prim);
-    const primRecords = Number(byType[prim] || 0);
-    const groupCountHtml = countHtml(groupItems.length) + (groupItems.length === 1 ? " source" : " sources") +
-      (snap.initialized && primRecords > 0 ? " · " + countHtml(primRecords) + " records" : "");
+    const groupCountHtml = countHtml(groupItems.length) + (groupItems.length === 1 ? " source" : " sources");
     const bodyHtml = groupItems.length
-      ? groupItems.map(src => {
-          const idx = promptIdx++;
-          const st = renderStatus(snap, src);
+      ? '<div class="src-grid">' + groupItems.map(src => {
           const prompt = buildPrompt(snap, src);
+          const title = esc(src.title || src.source);
           return (
-            '<div class="panel">' +
-              '<div class="src-head">' +
-                '<div class="src-ident">' +
-                  renderSourceIcon(src) +
-                  '<div class="src-meta">' +
-                    '<div class="src-title-wrap">' +
-                      '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
-                      '<code class="src-slug">' + esc(src.source) + "</code>" +
-                    "</div>" +
-                    (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
-                  "</div>" +
-                "</div>" +
-                '<span class="status ' + st.cls + '">' + st.html + "</span>" +
-              "</div>" +
-              renderPipelineBox(snap, src) +
-              '<div class="prompt-row">' +
-                '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
-                '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
-              "</div>" +
-            "</div>"
+            '<button class="src-tile" type="button" data-source="' + esc(src.source) + '" data-prompt="' + esc(prompt) + '" aria-label="Copy import prompt for ' + title + '">' +
+              renderSourceIcon(src) +
+              '<span class="tile-name">' + title + "</span>" +
+              '<span class="tile-feedback" aria-hidden="true">Copied</span>' +
+            "</button>"
           );
-        }).join("")
+        }).join("") + "</div>"
       : '<div class="group-empty">No ' + esc(prim.toLowerCase()) + " sources registered yet.</div>";
 
     return (
@@ -1027,12 +1052,14 @@ async function poll() {
   } catch (_) {}
 }
 
-// A proxy can change the public origin. Correct only the affected prompt text.
+// A proxy can change the public origin. Correct only the affected prompt attributes.
 if (location.protocol === "http:" || location.protocol === "https:") {
-  const sources = new Map(SNAPSHOT.sources.map(src => [src.source, src]));
-  document.querySelectorAll(".prompt-text[data-source]").forEach(code => {
-    const prompt = buildPrompt(SNAPSHOT, sources.get(code.dataset.source));
-    if (code.textContent !== prompt) code.textContent = prompt;
+  const sources = new Map((SNAPSHOT.sources || []).map(src => [src.source, src]));
+  document.querySelectorAll(".src-tile[data-source]").forEach(tile => {
+    const src = sources.get(tile.dataset.source);
+    if (!src) return;
+    const prompt = buildPrompt(SNAPSHOT, src);
+    if (tile.dataset.prompt !== prompt) tile.dataset.prompt = prompt;
   });
 }
 setInterval(poll, 4000);
@@ -1048,11 +1075,14 @@ def render_ui_html(snapshot: dict[str, Any], *, origin: str | None = None) -> st
     html = (
         _HTML_TEMPLATE.replace("/*__SNAPSHOT__*/{}", payload)
         .replace("__SSR_VER_LABEL__", frags["ver_label"])
+        .replace("__SSR_NAV_PIPE_COUNT__", frags["nav_pipe_count"])
         .replace("__SSR_NAV_SRC_COUNT__", frags["nav_src_count"])
         .replace("__SSR_HOME_SUB__", frags["home_sub"])
         .replace("__SSR_OVERVIEW_CARD__", frags["overview_card"])
         .replace("__SSR_METRICS_GRID__", frags["metrics_grid"])
         .replace("__SSR_TYPE_TABLE__", frags["type_table"])
+        .replace("__SSR_PIPELINES_SUB__", frags["pipelines_sub"])
+        .replace("__SSR_PIPELINES_LIST__", frags["pipelines_list"])
         .replace("__SSR_SOURCES_SUB__", frags["sources_sub"])
         .replace("__SSR_SOURCES_LIST__", frags["sources_list"])
     )
