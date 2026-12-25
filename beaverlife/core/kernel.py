@@ -442,11 +442,12 @@ class Kernel:
         transforms = self._transforms_by_source.get(source, [])
         for t_ext in transforms:
             try:
-                prev_ver = self.store.get_extension_version(t_ext.name)
-                if prev_ver is not None and prev_ver != t_ext.version:
-                    self.store.delete_l1_by_extension(t_ext.name)
-                t_ctx = self._make_transform_ctx(source, t_ext)
-                t_ext.run(t_ctx)
+                with self.store.transaction():
+                    prev_ver = self.store.get_extension_version(t_ext.name)
+                    if prev_ver is not None and prev_ver != t_ext.version:
+                        self.store.delete_l1_by_extension(t_ext.name)
+                    t_ctx = self._make_transform_ctx(source, t_ext)
+                    t_ext.run(t_ctx)
                 self.store.record_extension_run(t_ext.name, t_ext.version)
             except Exception as exc:
                 self._record_failure(
@@ -551,8 +552,9 @@ class Kernel:
             for t_ext in transforms:
                 recorded = self.store.get_extension_version(t_ext.name)
                 if force or recorded != t_ext.version:
-                    self.store.delete_l1_by_extension(t_ext.name)
-                    t_ext.run(self._make_transform_ctx(source, t_ext))
+                    with self.store.transaction():
+                        self.store.delete_l1_by_extension(t_ext.name)
+                        t_ext.run(self._make_transform_ctx(source, t_ext))
                     self.store.record_extension_run(t_ext.name, t_ext.version)
                     reran_transforms.append(f"{t_ext.name}@{t_ext.version}")
 

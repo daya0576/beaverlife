@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -52,17 +53,32 @@ class Store:
         self.l0_blobs_dir = self.home / "l0" / "blobs"
         self.views_root = self.home / "views"
         self.cache_blobs_dir = self.home / "cache" / "blobs"
+        self.staging_dir = self.home / "cache" / "staging"
         self.db_path = self.home / "core.db"
 
         self.l0_blobs_dir.mkdir(parents=True, exist_ok=True)
         self.views_root.mkdir(parents=True, exist_ok=True)
         self.cache_blobs_dir.mkdir(parents=True, exist_ok=True)
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
 
         self._conn = sqlite3.connect(self.db_path)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        self._in_tx = False
         self._init_schema()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        if self._in_tx:
+            yield
+            return
+        self._in_tx = True
+        try:
+            with self._conn:
+                yield
+        finally:
+            self._in_tx = False
 
     def close(self) -> None:
         self._conn.close()
@@ -356,39 +372,41 @@ class Store:
         meta_json = json.dumps(item.metadata, ensure_ascii=False)
         now = utc_now_iso()
 
-        with self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO l1_primitives (
-                    id, type, source, time, thread, payload_json, provenance_json,
-                    metadata_json, extension_name, extension_version, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    type = excluded.type,
-                    source = excluded.source,
-                    time = excluded.time,
-                    thread = excluded.thread,
-                    payload_json = excluded.payload_json,
-                    provenance_json = excluded.provenance_json,
-                    metadata_json = excluded.metadata_json,
-                    extension_name = excluded.extension_name,
-                    extension_version = excluded.extension_version,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    item.id,
-                    item.type,
-                    item.source,
-                    item.time,
-                    thread,
-                    payload_json,
-                    prov_json,
-                    meta_json,
-                    extension_name,
-                    extension_version,
-                    now,
-                ),
-            )
+        sql = """
+            INSERT INTO l1_primitives (
+                id, type, source, time, thread, payload_json, provenance_json,
+                metadata_json, extension_name, extension_version, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                type = excluded.type,
+                source = excluded.source,
+                time = excluded.time,
+                thread = excluded.thread,
+                payload_json = excluded.payload_json,
+                provenance_json = excluded.provenance_json,
+                metadata_json = excluded.metadata_json,
+                extension_name = excluded.extension_name,
+                extension_version = excluded.extension_version,
+                updated_at = excluded.updated_at
+        """
+        params = (
+            item.id,
+            item.type,
+            item.source,
+            item.time,
+            thread,
+            payload_json,
+            prov_json,
+            meta_json,
+            extension_name,
+            extension_version,
+            now,
+        )
+        if self._in_tx:
+            self._conn.execute(sql, params)
+        else:
+            with self._conn:
+                self._conn.execute(sql, params)
 
     def get_l1(self, id: str) -> Primitive | None:
         row = self._conn.execute("SELECT * FROM l1_primitives WHERE id = ?", (id,)).fetchone()
@@ -449,6 +467,12 @@ class Store:
         return {str(r["type"]): int(r["cnt"]) for r in rows}
 
     def delete_l1_by_extension(self, extension_name: str) -> int:
+        if self._in_tx:
+            cur = self._conn.execute(
+                "DELETE FROM l1_primitives WHERE extension_name = ?",
+                (extension_name,),
+            )
+            return cur.rowcount
         with self._conn:
             cur = self._conn.execute(
                 "DELETE FROM l1_primitives WHERE extension_name = ?",

@@ -84,6 +84,12 @@ class SourceContext:
         self._on_transition = on_transition
         self.wrote_l0 = False
 
+    @property
+    def staging_dir(self) -> Path:
+        target = self._store.staging_dir / self.source
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
     def transition(self, intermediate_state: str) -> None:
         if self._on_transition is not None:
             self._on_transition(intermediate_state)
@@ -168,6 +174,12 @@ class TransformContext:
         self.extension_name = extension_name
         self.extension_version = extension_version
         self._store = store
+
+    @property
+    def staging_dir(self) -> Path:
+        target = self._store.staging_dir / self.source
+        target.mkdir(parents=True, exist_ok=True)
+        return target
 
     def l0_records(self) -> list[L0Record]:
         return self._store.list_l0(self.source)

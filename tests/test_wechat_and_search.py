@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -235,6 +236,108 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 check=True,
             )
             self.assertTrue(json.loads(proc_auth.stdout.decode("utf-8"))["stored"])
+
+    def test_direct_ios_backup_export_and_sqlite_parse(self) -> None:
+        try:
+            from compression import zstd as std_zstd  # type: ignore[import-not-found]
+        except ImportError:
+            std_zstd = None  # type: ignore[assignment]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            backup_parent = root / "MobileSync" / "Backup"
+
+            # Create one finalized backup AND one newer stale 'uploading' snapshot
+            valid_dir = _create_fake_ios_backup(backup_parent, encrypted=False, finished=True, with_wechat=False)
+            stale_dir = backup_parent / "00008020-staleuploading"
+            stale_dir.mkdir(parents=True)
+            with (stale_dir / "Status.plist").open("wb") as f:
+                plistlib.dump({"SnapshotState": "uploading"}, f)
+
+            acct_hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+            bob_wxid = "wxid_bob123"
+            bob_md5 = hashlib.md5(bob_wxid.encode("utf-8")).hexdigest()
+
+            # Build real WCDB_Contact.sqlite and message_1.sqlite inside <valid_dir>/<fid[:2]>/<fid>
+            fid_contact = "c0" + "1" * 38
+            fid_msg = "d0" + "2" * 38
+            contact_file = valid_dir / fid_contact[:2] / fid_contact
+            msg_file = valid_dir / fid_msg[:2] / fid_msg
+            contact_file.parent.mkdir(parents=True, exist_ok=True)
+            msg_file.parent.mkdir(parents=True, exist_ok=True)
+
+            c_conn = sqlite3.connect(contact_file)
+            try:
+                with c_conn:
+                    c_conn.execute("CREATE TABLE Friend (userName TEXT, dbContactRemark BLOB, type INTEGER)")
+                    # Protobuf: field 1 = "Bob", field 3 = "Doctor Bob"
+                    proto = b"\x0a\x03Bob\x1a\x0aDoctor Bob"
+                    c_conn.execute("INSERT INTO Friend VALUES (?, ?, 1)", (bob_wxid, proto))
+            finally:
+                c_conn.close()
+
+            m_conn = sqlite3.connect(msg_file)
+            try:
+                with m_conn:
+                    m_conn.execute(
+                        f"CREATE TABLE Chat_{bob_md5} ("
+                        "MesLocalID INTEGER PRIMARY KEY, MesSvrID INTEGER, "
+                        "CreateTime INTEGER, Message BLOB, Type INTEGER, Des INTEGER)"
+                    )
+                    m_conn.execute(
+                        f"INSERT INTO Chat_{bob_md5} VALUES (?, ?, ?, ?, ?, ?)",
+                        (1, 90001, 1766000000, "Plain text cholesterol report ready", 1, 1),
+                    )
+                    compressed_payload: bytes | str = (
+                        std_zstd.compress(b"Zstd compressed MRI scan clear")
+                        if std_zstd is not None
+                        else "Fallback MRI scan clear"
+                    )
+                    m_conn.execute(
+                        f"INSERT INTO Chat_{bob_md5} VALUES (?, ?, ?, ?, ?, ?)",
+                        (2, 90002, 1766000600, compressed_payload, 1, 0),
+                    )
+            finally:
+                m_conn.close()
+
+            man_conn = sqlite3.connect(valid_dir / "Manifest.db")
+            try:
+                with man_conn:
+                    man_conn.execute("DROP TABLE IF EXISTS Files")
+                    man_conn.execute("CREATE TABLE Files (fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
+                    man_conn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_contact, f"Documents/{acct_hash}/DB/WCDB_Contact.sqlite"),
+                    )
+                    man_conn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_msg, f"Documents/{acct_hash}/DB/message_1.sqlite"),
+                    )
+            finally:
+                man_conn.close()
+
+            kernel = Kernel(home)
+            try:
+                register_builtin_extensions(kernel)
+                # Step 1: check_backup skips stale uploading dir and picks finalized backup
+                st1 = kernel.act("wechat", "check_backup", {"backup_dir": str(backup_parent)})
+                self.assertEqual(st1["state"], "await_zip_export")
+                self.assertEqual(st1["data"]["message_dbs"], 1)
+
+                # Step 2: export_backup_zip packs SQLite DBs -> L0 -> L1 -> View:search
+                st2 = kernel.act("wechat", "export_backup_zip", {"include_media": "false"})
+                self.assertEqual(st2["category"], "idle")
+                self.assertEqual(st2["state"], "done")
+
+                # Search by remark ("Doctor Bob") and zstd-decompressed text ("MRI")
+                hits = kernel.call_tool("search", query="cholesterol", entity="Doctor Bob")
+                self.assertEqual([h["id"] for h in hits], ["wechat:msg:svr_90001"])
+
+                hits_zstd = kernel.call_tool("search", query="MRI")
+                self.assertEqual([h["id"] for h in hits_zstd], ["wechat:msg:svr_90002"])
+            finally:
+                kernel.close()
 
 
 if __name__ == "__main__":
