@@ -117,6 +117,7 @@ def test_feed_validates_before_archiving_and_updates_by_guid(kernel):
         assert kernel.act("rss", "sync")["l0_count"] == 1
         assert kernel.act("rss", "sync")["l0_count"] == 2
     assert kernel.store.count_l1("rss") == 1
+    assert kernel.list_pipelines("rss", include_connections=True)[0]["connections"][0]["flow"]["count"] == 2
     item = kernel.call_tool("get", id=kernel.call_tool("search", query="revised")[0]["id"])
     assert item["structure"]["url"] == "https://example.org/1"
     assert item["text"] == "Revised"
@@ -136,6 +137,10 @@ def test_independent_feed_connections_and_shared_xml(kernel):
         second = kernel.start_pipeline("rss", {"url": urls[1]})["pipeline_id"]
         assert kernel.act(second, "import")["category"] == "idle"
         assert kernel.status(first)["title"] != kernel.status(second)["title"]
+        for pipe in kernel.list_pipelines("rss", include_connections=True):
+            flow = pipe["connections"][0]["flow"]
+            assert flow["count"] == 1
+            assert flow["l1_by_type"] == {"Document": 1}
         assert kernel.act(first, "sync")["l0_count"] == 1
         assert kernel.act(second, "sync")["l0_count"] == 1
         assert [c.args[0].full_url for c in fetch.call_args_list] == urls * 2

@@ -63,6 +63,7 @@ document.getElementById("app-main").addEventListener("click", e => {
   const jumpBtn = e.target.closest("[data-jump]");
   if (jumpBtn) {
     setTab(jumpBtn.dataset.jump);
+    if (jumpBtn.dataset.path) flow.open(jumpBtn.dataset.path);
     return;
   }
   const button = e.target.closest("[data-prompt]");
@@ -181,6 +182,7 @@ function renderImportDetails(pipe, steps) {
   return `
     <div class="import-details">
       <ol class="sm-steps" aria-label="Import progress">${items}</ol>
+      ${flow.summary(pipe)}
       ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}
     </div>`;
 }
@@ -289,11 +291,11 @@ function render(snap) {
   const rows = pipelines.flatMap(pipe =>
     pipe.connections?.map(connection => ({ ...pipe, ...connection })) ?? [pipe]
   );
+  flow.update(list, byType, rows);
   document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
   connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
 
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
-  flow.update(list, byType);
 }
 
 const flow = dataFlow(document.getElementById("flow"), {

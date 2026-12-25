@@ -558,6 +558,8 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 self.assertEqual([s["status"] for s in history["steps"]], ["done", "done"])
                 self.assertEqual([s["label"] for s in live["steps"] if s["status"] == "waiting"], ["Database key"])
                 self.assertEqual(live["l0_count"], 0)
+                self.assertNotIn("flow", live)
+                self.assertEqual(history["flow"]["count"], 1)
                 self.assertEqual(live_s1["archives"], {
                     "ios_manifest_zip": {"count": 1, "bytes": manifest_zip.stat().st_size, "processed": 1},
                 })
@@ -583,6 +585,11 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                     **live_s1["archives"],
                     "json_sync": {"count": 1, "bytes": live_jsonl.stat().st_size, "processed": 1},
                 })
+
+                history, live = kernel.list_pipelines("wechat", include_connections=True)[0]["connections"]
+                self.assertIn("Media", history["flow"]["l1_by_type"])
+                self.assertNotIn("Media", live["flow"]["l1_by_type"])
+                self.assertIn("Message", live["flow"]["l1_by_type"])
 
                 # A second account can still open an independent wechat-2 pipeline (1:N)
                 p_wx2 = kernel.start_pipeline("wechat", {"label": "WeChat · Account 2"})

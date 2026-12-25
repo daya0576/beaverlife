@@ -8,7 +8,7 @@ function archivePlatform(source, kind) {
   if (source === "rss") return "Web";
   if (source !== "wechat") return "";
   if (kind === "json_sync") return "macOS";
-  if (kind === "ios_backup" || kind === "ios_manifest_zip") return "iOS";
+  if (kind === "ios_backup" || kind === "ios_manifest_zip" || kind === "json_export") return "iOS";
   return "";
 }
 
@@ -16,35 +16,49 @@ function viewName(output) {
   return output.slice(5).replace(/[-_]/g, " ").replace(/^./, c => c.toUpperCase());
 }
 
-// The current setup step is not evidence of where earlier archives came from.
-function buildGraph(sources, totals, { renderSourceIcon, icons }) {
+function rawId(pipe) {
+  return `raw:${pipe.pipeline_id}:${pipe.platform}`;
+}
+
+function inputsFor(src, connections) {
+  const inputs = connections.filter(p => p.source === src.source && p.flow).map(p => ({
+    id: rawId(p), platform: p.platform, name: p.title, ...p.flow
+  }));
+  // Older imports may have no associated connection.
+  const unlinked = new Map();
+  for (const archive of src.archives || []) {
+    const platform = archivePlatform(src.source, archive.kind);
+    if (inputs.some(input => input.platform === platform)) continue;
+    const feed = unlinked.get(platform) || {
+      id: `raw:${src.source}:${platform}`, platform, count: 0, bytes: 0, latest: ""
+    };
+    feed.count += archive.count;
+    feed.bytes += archive.bytes;
+    if (archive.latest > feed.latest) feed.latest = archive.latest;
+    unlinked.set(platform, feed);
+  }
+  return [...inputs, ...unlinked.values()];
+}
+
+function buildGraph(sources, totals, connections, { renderSourceIcon, icons }) {
   const columns = [new Map(), new Map(), new Map()];
   const [raw, records] = columns;
   const views = new Map();
   for (const src of sources) {
-    const feeds = new Map();
-    for (const archive of src.archives || []) {
-      const platform = archivePlatform(src.source, archive.kind);
-      const feed = feeds.get(platform) || { count: 0, bytes: 0, latest: "" };
-      feed.count += archive.count;
-      feed.bytes += archive.bytes;
-      if (archive.latest > feed.latest) feed.latest = archive.latest;
-      feeds.set(platform, feed);
-    }
-    if (!feeds.size) continue;
-    const inputs = [];
-    for (const [platform, feed] of feeds) {
-      const id = `raw:${src.source}:${platform}`;
-      const name = src.title || src.source;
+    const inputs = inputsFor(src, connections);
+    if (!inputs.length) continue;
+    for (const feed of inputs) {
+      const { id, platform } = feed;
+      const name = feed.name || src.title || src.source;
       const title = platform ? `${name} · ${platform}` : name;
       const size = feed.bytes ? ` · ${fmtBytes(feed.bytes)}` : "";
       const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
       const latest = feed.latest ? ` · Last imported ${esc(feed.latest.slice(0, 10))}` : "";
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [],
-        note: count + size, detail: count + size + latest
+        note: count + size, detail: count + size + latest, count,
+        counts: feed.l1_by_type || src.l1_by_type || {}
       });
-      inputs.push(id);
     }
     for (const [type, value] of Object.entries(src.l1_by_type || {})) {
       if (!value) continue;
@@ -56,7 +70,9 @@ function buildGraph(sources, totals, { renderSourceIcon, icons }) {
         });
       }
       const node = records.get(id);
-      node.inputs.push(...inputs);
+      for (const input of inputs) {
+        if (raw.get(input.id).counts[type]) node.inputs.push(input.id);
+      }
       node.breakdown.push(`${esc(src.title || src.source)} · ${countHtml(value)}`);
     }
     for (const stage of src.pipeline || []) {
@@ -81,7 +97,7 @@ function buildGraph(sources, totals, { renderSourceIcon, icons }) {
     depth.set(id, column);
     columns[column] ??= new Map();
     columns[column].set(id, {
-      title: viewName(id), icon: id === "View:search" ? searchIcon : icons.Document,
+      column, title: viewName(id), icon: id === "View:search" ? searchIcon : icons.Document,
       note: id === "View:search" ? "Full-text index" : "Derived view",
       inputs: [...inputs], detail: `Version ${esc(view.version)}`
     });
@@ -163,8 +179,36 @@ export function dataFlow(root, options) {
     if (graph && e.key === "Escape") select(null);
   });
 
-  function update(sources, totals) {
-    const columns = buildGraph(sources, totals, options);
+  function summary(pipe) {
+    const id = rawId(pipe);
+    const raw = nodes.get(id);
+    if (!raw) return "";
+    const records = raw.outputs.map(key => {
+      const type = key.slice(3);
+      const count = raw.counts[type];
+      const label = count === 1 ? type : nodes.get(key).title;
+      return `<span>${countHtml(count)} ${esc(label)}</span>`;
+    });
+    const stages = [raw.count, records.join("") || "0 records"];
+    // Nodes are in dependency order; only include views reachable from this input.
+    const path = new Set(raw.outputs);
+    const views = new Map();
+    for (const [key, node] of nodes) {
+      if (!key.startsWith("View:") || !node.inputs.some(input => path.has(input))) continue;
+      path.add(key);
+      if (!views.has(node.column)) views.set(node.column, []);
+      views.get(node.column).push(esc(node.title));
+    }
+    for (const names of views.values()) stages.push(names.join(", "));
+    return `<button type="button" class="connection-flow" data-jump="flow" data-path="${esc(id)}">
+      <strong>Data Flow</strong>
+      ${stages.map(stage => `<span class="flow-stage">${stage}</span>`).join('<span class="flow-separator" aria-hidden="true">→</span>')}
+      <span aria-hidden="true" class="flow-open">↗</span>
+    </button>`;
+  }
+
+  function update(sources, totals, connections) {
+    const columns = buildGraph(sources, totals, connections, options);
     const focused = document.activeElement?.dataset.node;
     observer.disconnect();
     nodes = new Map(columns.flatMap(column => [...column]));
@@ -213,5 +257,11 @@ export function dataFlow(root, options) {
     select(nodes.has(selected) ? selected : null);
     nodes.get(focused)?.button.focus({ preventScroll: true });
   }
-  return { update };
+  function open(id) {
+    if (!nodes.has(id)) return;
+    select(id);
+    nodes.get(id).button.focus({ preventScroll: true });
+    root.scrollIntoView({ block: "nearest" });
+  }
+  return { update, summary, open };
 }

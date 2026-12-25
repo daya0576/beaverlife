@@ -561,7 +561,37 @@ class Kernel:
             if include_connections:
                 pipe["connections"] = project_connections(ext, pipe)
             out.append(pipe)
+        if include_connections:
+            for name in {pipe["source"] for pipe in out}:
+                self._attach_flows(name, [pipe for pipe in out if pipe["source"] == name])
         return out
+
+    def _attach_flows(self, source: str, pipelines: list[dict[str, Any]]) -> None:
+        archives = self.store.processed_archives(source)
+        groups: list[set[str]] = []
+        flows: list[dict[str, Any]] = []
+        for pipe in pipelines:
+            for card in pipe["connections"]:
+                kinds = card.pop("archive_kinds")
+                refs = {
+                    ref for ref in pipe["l0_refs"] if ref in archives
+                    and (not kinds or archives[ref]["kind"] in kinds)
+                }
+                if not refs:
+                    continue
+                flow: dict[str, Any] = {
+                    "count": len(refs),
+                    "bytes": sum(archives[r]["size_bytes"] or 0 for r in refs),
+                    "latest": max(archives[r]["captured_at"] for r in refs),
+                }
+                card["flow"] = flow
+                # Otherwise the source totals already describe this connection exactly.
+                if len(refs) != len(archives):
+                    groups.append(refs)
+                    flows.append(flow)
+        if groups:
+            for flow, counts in zip(flows, self.store.connection_counts(source, groups)):
+                flow["l1_by_type"] = counts
 
     def list_sources(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []

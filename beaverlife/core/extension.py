@@ -442,6 +442,7 @@ def project_connections(ext: SourceExtension, pipe: Mapping[str, Any]) -> list[d
             steps.append({"label": "Update view", "status": "failed"})
         rows.append({
             "platform": spec.platform,
+            "archive_kinds": spec.archive_kinds,
             "past": not active,
             "category": category,
             "steps": steps,

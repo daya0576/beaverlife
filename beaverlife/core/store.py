@@ -284,6 +284,34 @@ class Store:
             row = self._conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM l0_records").fetchone()
         return int(row[0])
 
+    def processed_archives(self, source: str) -> dict[str, sqlite3.Row]:
+        """Use the same successful imports as Data Flow, including prior transform versions."""
+        rows = self._conn.execute(
+            """
+            SELECT ref, COALESCE(json_extract(metadata_json, '$.archive_kind'), '') AS kind,
+                   size_bytes, captured_at
+            FROM l0_records
+            WHERE source = ? AND ref IN (SELECT l0_ref FROM processed_l0_runs)
+            """,
+            (source,),
+        )
+        return {row["ref"]: row for row in rows}
+
+    def connection_counts(self, source: str, groups: list[set[str]]) -> list[dict[str, int]]:
+        """Count each record once per connection, even if multiple snapshots contributed."""
+        owners: dict[str, set[int]] = {}
+        for i, refs in enumerate(groups):
+            for ref in refs:
+                owners.setdefault(ref, set()).add(i)
+        counts: list[dict[str, int]] = [{} for _ in groups]
+        for kind, provenance, count in self._conn.execute(
+            "SELECT type, provenance_json, COUNT(*) FROM l1_primitives "
+            "WHERE source = ? GROUP BY type, provenance_json", (source,)
+        ):
+            for i in {i for ref in json.loads(provenance) for i in owners.get(ref, ())}:
+                counts[i][kind] = counts[i].get(kind, 0) + count
+        return counts
+
     def archive_summary(self, source: str) -> list[dict[str, Any]]:
         """Summarize successfully processed archives once, regardless of run count."""
         rows = self._conn.execute(
