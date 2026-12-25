@@ -1,4 +1,4 @@
-import { fmtBytes, recordNames } from "./format.js";
+import { fmtBytes } from "./format.js";
 
 const columns = {
   Archive: { captured_at: "Imported", kind: "Archive type", size_bytes: "Size", ref: "Reference" },
@@ -20,7 +20,7 @@ function display(value) {
   return String(value);
 }
 
-export function tableFor(type, records, caption = recordNames[type]) {
+export function tableFor(type, records) {
   const fields = columns[type];
   const wrapper = document.createElement("div");
   wrapper.className = "sample-scroll";
@@ -28,7 +28,6 @@ export function tableFor(type, records, caption = recordNames[type]) {
   table.className = "samples";
   wrapper.append(table);
   table.dataset.type = type;
-  if (caption) table.createCaption().textContent = caption;
   const header = table.createTHead().insertRow();
   for (const title of Object.values(fields)) {
     const th = document.createElement("th");
@@ -75,56 +74,4 @@ export function tableFor(type, records, caption = recordNames[type]) {
     });
   }
   return wrapper;
-}
-
-export function samplePanel() {
-  const panel = document.getElementById("samples");
-  const title = document.getElementById("sample-title");
-  const body = document.getElementById("sample-body");
-  const refresh = document.getElementById("refresh-samples");
-  let selection;
-  let pending;
-
-  function close() {
-    pending?.abort();
-    panel.hidden = true;
-    body.replaceChildren();
-    selection = null;
-  }
-
-  async function show(query, scroll = true) {
-    pending?.abort();
-    pending = new AbortController();
-    const { signal } = pending;
-    selection = query;
-    title.textContent = ["Samples", query.day, query.source].filter(Boolean).join(" · ");
-    body.textContent = "Loading samples…";
-    refresh.disabled = true;
-    panel.hidden = false;
-    try {
-      const res = await fetch("/api/samples?" + new URLSearchParams(query), { cache: "no-store", signal });
-      if (!res.ok) throw new Error("Sample request failed");
-      const records = await res.json();
-      if (signal.aborted) return;
-      body.replaceChildren();
-      for (const type of Object.keys(columns)) {
-        const rows = records.filter(r => r.type === type);
-        if (rows.length) body.append(tableFor(type, rows));
-      }
-      if (!records.length) body.textContent = "No matching records.";
-    } catch {
-      if (!signal.aborted) body.textContent = "Could not load samples. Select Refresh to try again.";
-    } finally {
-      if (!signal.aborted) {
-        refresh.disabled = false;
-        const top = panel.getBoundingClientRect().top;
-        if (scroll && (top < 0 || top > window.innerHeight - 340)) {
-          panel.scrollIntoView({ block: "start" });
-        }
-      }
-    }
-  }
-  refresh.addEventListener("click", () => show(selection, false));
-  document.getElementById("close-samples").addEventListener("click", close);
-  return { show, close };
 }

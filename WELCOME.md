@@ -44,7 +44,7 @@ terminal may need Full Disk Access. Do not change permissions automatically.
 | `rss` | No default; one connection per RSS or Atom feed | `-p url=https://example.org/feed.xml` (required on start or first import) |
 
 For Immich, confirm library scope and UI access first. Anyone who can reach the
-UI can inspect record samples on Home. Use one trusted server (prefer HTTPS;
+UI can inspect record samples in Data flow. Use one trusted server (prefer HTTPS;
 a plain HTTP connection exposes the key on the network). Enter the server root
 or API URL and a read-only API key in separate local prompts. Allow asset reads;
 original downloads are only needed for binary retrieval.

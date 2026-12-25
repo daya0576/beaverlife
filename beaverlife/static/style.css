@@ -339,21 +339,9 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .notice{margin:12px 18px;color:var(--muted);font-size:13px}
 .notice.error{color:var(--err)}
 #breakdown{margin-top:12px;padding:14px 20px 8px}
-.breakdown-head,.sample-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.breakdown-head{justify-content:space-between;color:var(--muted);font-size:12px}
-.breakdown-head h2,.sample-head h2{font-size:14px;color:var(--fg);margin:0;font-weight:600}
-.type-num button,.sample-head button{border:0;color:var(--fg);background:none;font:inherit;cursor:pointer;padding:3px}
-.type-num button{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--border)}
-.type-num button:hover{text-decoration-color:currentColor}
-#samples{scroll-margin-top:16px;margin-top:14px}
-.sample-head h2{flex:1;min-width:140px;overflow-wrap:anywhere}
-#refresh-samples{font-size:12px;border:1px solid var(--border);border-radius:5px;padding:4px 9px}
-#close-samples{font-size:20px;line-height:1;color:var(--muted)}
-.sample-head button:hover{background:var(--hover-bg)}
-#sample-body{color:var(--muted);font-size:13px;margin-top:12px}
+#breakdown h2{font-size:14px;color:var(--fg);margin:0;font-weight:600}
 .sample-scroll{overflow:auto}
 .samples{width:100%;table-layout:fixed;min-width:660px;border-collapse:collapse;font-size:12.5px}
-.samples caption{text-align:left;font-weight:600;color:var(--fg);padding:10px 0 4px}
 .samples th,.samples td{text-align:left;vertical-align:top;padding:8px 6px;border-bottom:1px solid var(--border-soft);overflow-wrap:anywhere}
 .samples th{font-weight:500;color:var(--muted);font-size:12px}
 .samples td{color:var(--fg)}
@@ -382,11 +370,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .type-name{width:112px}
   .type-num{width:65px}
   .type-bar-cell{padding-inline:6px!important}
-  #samples{padding:12px}
   .samples pre{position:sticky;left:0;max-width:calc(100vw - 76px)}
-  .sample-head h2{flex-basis:100%}
-  .sample-head{gap:4px}
-  #close-samples{margin-left:auto}
   .sm-steps{flex-direction:column;gap:10px;padding:12px 0 0}
   .sm-step{flex-direction:row;text-align:left;gap:13px;flex:none}
   .sm-step:not(:last-child)::after{left:12px;top:27px;width:2px;height:calc(100% - 2px)}

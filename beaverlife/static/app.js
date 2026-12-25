@@ -1,6 +1,5 @@
 import { esc, countHtml, fmtBytes, recordNames } from "./format.js";
 import { activityCalendar } from "./heatmap.js";
-import { samplePanel } from "./samples.js";
 import { dataFlow } from "./flow.js";
 
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
@@ -41,10 +40,7 @@ function syncTab() {
   }
   const next = tab.dataset.tab;
   const changed = document.documentElement.dataset.tab !== next;
-  if (changed) {
-    samples.close();
-    preview.close();
-  }
+  if (changed) preview.close();
   document.documentElement.dataset.tab = next;
   for (const link of tabs) {
     document.getElementById("tab-" + link.dataset.tab).hidden = link !== tab;
@@ -394,7 +390,6 @@ function render(snap) {
     '<div class="metric"><div class="metric-k">Archive size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + countHtml(totalL1) + "</div></div>";
 
-  document.getElementById("sample-hint").hidden = !PRIMITIVES.some(t => byType[t] > 0);
   document.getElementById("type-table").innerHTML = PRIMITIVES.map(t => {
     const val = Number(byType[t] || 0);
     const pct = totalL1 > 0 ? Math.max(val > 0 ? 2 : 0, Math.round((val / totalL1) * 100)) : 0;
@@ -402,9 +397,7 @@ function render(snap) {
       "<tr>" +
         '<td class="type-name"><span class="prim-label">' + (PRIMITIVE_ICONS[t] || "") + "<span>" + recordNames[t] + "</span></span></td>" +
         '<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></td>' +
-        '<td class="type-num">' + (val
-          ? '<button type="button" data-type="' + t + '" aria-label="View ' + t.toLowerCase() + ' samples">' + countHtml(val) + '</button>'
-          : "0") + "</td>" +
+        '<td class="type-num">' + countHtml(val) + "</td>" +
       "</tr>"
     );
   }).join("");
@@ -420,7 +413,6 @@ function render(snap) {
 
 const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
-const samples = samplePanel();
 const calendar = activityCalendar(PRIMITIVE_ICONS, getJson, refreshStatistics);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
@@ -432,12 +424,6 @@ const loading = setTimeout(() => {
   notice.textContent = "Loading Life Tracker…";
   notice.hidden = false;
 }, 400);
-
-document.getElementById("type-table").addEventListener("click", event => {
-  const button = event.target.closest("[data-type]");
-  if (!button) return;
-  samples.show({ type: button.dataset.type });
-});
 
 async function getJson(path) {
   // The server sends no-store. Default fetch options reuse the initial preloads.
@@ -468,7 +454,6 @@ async function poll() {
     const key = JSON.stringify(next);
     if (key !== snapshot) {
       if (home !== next.home) {
-        samples.close();
         calendar.reset();
         home = next.home;
       }

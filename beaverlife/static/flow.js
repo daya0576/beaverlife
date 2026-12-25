@@ -171,7 +171,7 @@ export function dataFlow(root, options) {
       if (!response.ok) throw new Error("Flow request failed");
       const rows = await response.json();
       if (signal.aborted) return;
-      if (rows.length) body.replaceChildren(tableFor(type, rows, ""));
+      if (rows.length) body.replaceChildren(tableFor(type, rows));
       else body.textContent = "No matching records.";
     } catch {
       if (!signal.aborted) body.textContent = "Could not load details. Select the node again to retry.";
