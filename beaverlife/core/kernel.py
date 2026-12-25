@@ -416,6 +416,7 @@ class Kernel:
                     "hint": st["hint"],
                     "actions": st["actions"],
                     "l0_count": self.store.count_l0(source),
+                    "l0_bytes": self.store.sum_l0_bytes(source),
                     "l1_count": self.store.count_l1(source),
                     "pipeline": pipeline,
                 }

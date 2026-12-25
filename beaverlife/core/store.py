@@ -189,6 +189,16 @@ class Store:
             row = self._conn.execute("SELECT COUNT(*) FROM l0_records").fetchone()
         return int(row[0])
 
+    def sum_l0_bytes(self, source: str | None = None) -> int:
+        if source is not None:
+            row = self._conn.execute(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM l0_records WHERE source = ?",
+                (source,),
+            ).fetchone()
+        else:
+            row = self._conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM l0_records").fetchone()
+        return int(row[0])
+
     def l0_blob_path(self, record: L0Record) -> Path | None:
         if not record.blob_relpath:
             return None

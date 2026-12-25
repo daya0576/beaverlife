@@ -62,13 +62,18 @@ class UiAndFirstRunTest(unittest.TestCase):
 
                 with urlopen(f"{base}/") as resp:
                     html = resp.read().decode("utf-8")
-                self.assertIn("<h1>beaverlife</h1>", html)
+                self.assertIn("<title>Life Tracker</title>", html)
+                self.assertIn("Life Tracker", html)
+                self.assertIn("Data Sources", html)
                 self.assertIn("WeChat", html)
                 self.assertIn("/welcome/", html)
 
                 with urlopen(f"{base}/api/sources") as resp:
                     api_first = json.loads(resp.read().decode("utf-8"))
                 self.assertFalse(api_first["initialized"])
+                self.assertEqual(api_first["app_name"], "Life Tracker")
+                self.assertIn("github.com/daya0576/beaverlife", api_first["repo_url"])
+                self.assertEqual(api_first["totals"]["l0_bytes"], 0)
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:

@@ -1,4 +1,4 @@
-"""Minimal Web UI and dynamic Agent onboarding Markdown server for beaverlife."""
+"""Minimal Web UI (Life Tracker) and dynamic Agent onboarding Markdown server."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from beaverlife.core.kernel import Kernel, resolve_home
 from beaverlife.core.models import ValidationError
 from beaverlife.extensions import register_builtin_extensions
 
+REPO_URL = "https://github.com/daya0576/beaverlife"
 _WELCOME_SOURCE_RE = re.compile(r"^/welcome/([a-z0-9][a-z0-9_-]*)\.md$")
 
 
@@ -97,17 +98,25 @@ def build_snapshot(
                     "hint": view.hint,
                     "actions": [a.to_dict() for a in view.actions],
                     "l0_count": 0,
+                    "l0_bytes": 0,
                     "l1_count": 0,
                     "pipeline": pipeline,
                 }
             )
         return {
+            "app_name": "Life Tracker",
+            "repo_url": REPO_URL,
             "version": __version__,
             "initialized": False,
             "origin": res.origin,
             "home": str(res.home),
             "config_path": str(res.config_path),
-            "totals": {"l0_archives": 0, "l1_records": 0, "l1_by_type": {}},
+            "totals": {
+                "l0_archives": 0,
+                "l0_bytes": 0,
+                "l1_records": 0,
+                "l1_by_type": {},
+            },
             "sources": sources,
         }
 
@@ -115,6 +124,8 @@ def build_snapshot(
     try:
         register_builtin_extensions(kernel)
         return {
+            "app_name": "Life Tracker",
+            "repo_url": REPO_URL,
             "version": __version__,
             "initialized": True,
             "origin": res.origin,
@@ -122,6 +133,7 @@ def build_snapshot(
             "config_path": str(res.config_path),
             "totals": {
                 "l0_archives": kernel.store.count_l0(),
+                "l0_bytes": kernel.store.sum_l0_bytes(),
                 "l1_records": kernel.store.count_l1(),
                 "l1_by_type": kernel.store.count_l1_by_type(),
             },
@@ -152,7 +164,7 @@ def render_welcome_markdown(
     src_id = target_src["source"] if target_src else "<source>"
 
     lines = [
-        f"# beaverlife — {title} Ingestion Guide" if target_src else "# beaverlife — Agent Onboarding Guide",
+        f"# Life Tracker — {title} Ingestion Guide" if target_src else "# Life Tracker — Agent Onboarding Guide",
         "",
         "> For AI agents (Claude Code, Pi, Codex, Cursor): read this file end-to-end before running commands. "
         "Communicate with the user concisely in their language, pause whenever human action or confirmation is needed, "
@@ -167,7 +179,7 @@ def render_welcome_markdown(
             [
                 "**Status:** First run — storage directory has NOT been initialized yet.",
                 "",
-                f"1. Check `{cli_cmd}` (`command -v beaverlife`). If `beaverlife` is not installed on this machine yet, install it first (`uv tool install git+https://github.com/daya0576/beaverlife.git`, using Python 3.14+ when available for native zstd support).",
+                f"1. Check `{cli_cmd}` (`command -v beaverlife`). If `beaverlife` is not installed on this machine yet, install it first (`uv tool install git+{REPO_URL}.git`, using Python 3.14+ when available for native zstd support).",
                 "2. Inspect free disk space and mounted external drives (`df -h`; check `/Volumes` on macOS or `/mnt` on Linux).",
                 "3. Ask the user where to store `beaverlife` data. Explain briefly that raw `L0` archives (especially WeChat backups) are kept permanently and can reach tens of GBs, so an external SSD is recommended when available.",
                 "4. Once the user confirms `<data_dir>`, initialize and persist the storage path:",
@@ -250,61 +262,268 @@ def render_welcome_markdown(
 
 
 _HTML_TEMPLATE = """<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>beaverlife</title>
+<title>Life Tracker</title>
 <style>
+:root{
+  --bg:#0d1117;
+  --sidebar:#0a0e13;
+  --card:#11171f;
+  --inset:#0b1016;
+  --border:#1f2833;
+  --border-soft:#19202a;
+  --fg:#edf2f7;
+  --fg-muted:#8a95a5;
+  --fg-dim:#667282;
+  --nav-active:rgba(255,255,255,.07);
+  --nav-hover:rgba(255,255,255,.04);
+  --accent:#45c89e;
+  --accent-bar:#427a72;
+  --accent-bright:#68dec0;
+  --danger:#e06c65;
+}
+html[data-theme="light"]{
+  --bg:#f6f8fa;
+  --sidebar:#ffffff;
+  --card:#ffffff;
+  --inset:#f3f5f8;
+  --border:#dfe5ec;
+  --border-soft:#eaeef3;
+  --fg:#111820;
+  --fg-muted:#576272;
+  --fg-dim:#788394;
+  --nav-active:#eef2f6;
+  --nav-hover:#f5f7fa;
+  --accent:#1b9e77;
+  --accent-bar:#5fa89b;
+  --accent-bright:#22b58b;
+  --danger:#c93b32;
+}
 *{box-sizing:border-box}
-html,body{margin:0;background:#fff;color:#000}
-body{font:15px/1.7 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
-main{max-width:740px;margin:0 auto;padding:56px 24px 96px}
-header{margin-bottom:36px}
-h1{font-size:24px;line-height:1.3;letter-spacing:-.01em;margin:0 0 8px;font-weight:600}
-.sub{font-size:13.5px;color:#555;margin:0;font-variant-numeric:tabular-nums}
-.sub code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f3f3f3;padding:1px 5px;border-radius:3px;color:#111}
-.list{border-top:2px solid #000;border-bottom:2px solid #000}
-.row{padding:22px 0;border-bottom:1px solid #e6e6e6}
-.row:last-child{border-bottom:0}
-.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:4px}
-.name{display:flex;align-items:baseline;gap:8px}
-.title{font-size:16px;font-weight:600}
-.id{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#777}
-.state{font-size:13px;color:#777;font-variant-numeric:tabular-nums;white-space:nowrap}
-.state.ok{color:#0f5323}
-.state.active{color:#000;font-weight:500}
-.state.err{color:#9a251d}
-.desc{margin:0 0 14px;color:#444;font-size:14px}
-.prompt-box{display:flex;align-items:center;gap:12px;background:#f7f7f7;padding:9px 10px 9px 14px;border-radius:4px}
-.prompt{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#111;user-select:all}
-.copy-btn{flex-shrink:0;border:1px solid #000;background:#fff;color:#000;font:12.5px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;font-weight:500;padding:7px 13px;border-radius:3px;cursor:pointer;transition:background .12s,color .12s,border-color .12s}
-.copy-btn:hover{background:#000;color:#fff}
-.copy-btn.copied{border-color:#0f5323;color:#0f5323;background:#fff}
-.empty{padding:28px 0;color:#666;font-size:14px}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg)}
+body{font:14.5px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.sidebar{background:var(--sidebar);border-right:1px solid var(--border);padding:22px 14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 10px 22px}
+.brand-mark{width:26px;height:26px;border-radius:7px;background:var(--accent);color:#062018;display:grid;place-items:center;flex-shrink:0}
+.brand-name{font-size:15.5px;font-weight:600;letter-spacing:-.01em}
+
+.nav{display:flex;flex-direction:column;gap:4px}
+.nav-btn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;border:0;background:transparent;color:var(--fg-muted);font:14px/1.35 inherit;padding:9px 11px;border-radius:8px;cursor:pointer;text-align:left;transition:background .12s,color .12s}
+.nav-btn:hover{background:var(--nav-hover);color:var(--fg)}
+.nav-btn.active{background:var(--nav-active);color:var(--fg);font-weight:500}
+.nav-left{display:flex;align-items:center;gap:11px}
+.nav-count{font-size:11.5px;color:var(--fg-dim);font-variant-numeric:tabular-nums}
+
+.side-foot{border-top:1px solid var(--border-soft);padding:13px 10px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--fg-dim);font-size:12px}
+.inst-pill{display:flex;align-items:center;gap:7px;min-width:0}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--fg-dim);flex-shrink:0}
+.dot.ok{background:var(--accent)}
+.theme-btn{border:0;background:transparent;color:var(--fg-muted);cursor:pointer;padding:5px;border-radius:6px;display:grid;place-items:center}
+.theme-btn:hover{background:var(--nav-hover);color:var(--fg)}
+
+.content{padding:30px 44px 72px;max-width:1120px;width:100%}
+.eyebrow{font-size:13px;color:var(--fg-muted);margin:0 0 4px}
+.page-title{font:400 31px/1.22 Georgia,"Iowan Old Style","New York",ui-serif,serif;margin:0 0 24px;letter-spacing:-.01em}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:13px;padding:22px 24px}
+.card + .card{margin-top:16px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin:24px 0 10px}
+.section-label{font-size:11.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-muted)}
+.jump-link{border:0;background:none;padding:0;color:var(--fg-muted);font:13px/1.4 inherit;cursor:pointer}
+.jump-link:hover{color:var(--fg)}
+
+.meta-grid{display:grid;grid-template-columns:110px minmax(0,1fr);row-gap:12px;column-gap:16px;align-items:baseline;font-size:14px}
+.meta-key{font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--fg-muted)}
+.meta-val{min-width:0;overflow-wrap:anywhere}
+.repo-link{color:var(--fg);border-bottom:1px solid var(--border);padding-bottom:1px}
+.repo-link:hover{border-color:var(--accent);color:var(--accent)}
+.path-code{background:var(--inset);border:1px solid var(--border-soft);padding:3px 8px;border-radius:5px;color:var(--fg)}
+.uninit-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.muted{color:var(--fg-muted)}
+
+.stats-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-top:18px}
+.stat-top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap}
+.stat-heading{font-size:14.5px;font-weight:600;margin:0 0 6px}
+.big-num{font-size:32px;line-height:1.1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:0}
+.stat-sub{font-size:12.5px;color:var(--accent);margin:6px 0 0;font-variant-numeric:tabular-nums}
+.stat-sub.dim{color:var(--fg-muted)}
+.kpis{display:flex;gap:22px;font-variant-numeric:tabular-nums}
+.kpi-label{font-size:12px;color:var(--fg-muted);margin-bottom:3px}
+.kpi-val{font-size:15px;font-weight:600}
+
+.bars{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;align-items:end;height:168px;padding:28px 6px 0;margin-top:14px;border-bottom:1px solid var(--border-soft)}
+.bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+.bar-count{font-size:12px;color:var(--fg-muted);margin-bottom:7px;font-variant-numeric:tabular-nums}
+.bar-fill{width:100%;max-width:56px;border-radius:5px 5px 0 0;background:var(--accent-bar);min-height:4px;transition:height .25s}
+.bar-fill.peak{background:var(--accent-bright)}
+.bar-fill.zero{background:var(--border);min-height:3px}
+.bar-labels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;padding:10px 6px 0;text-align:center;font-size:12px;color:var(--fg-muted)}
+
+.src-mini-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+.src-mini-list{display:flex;flex-direction:column}
+.src-mini-row{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:12px 0;border-top:1px solid var(--border-soft)}
+.src-mini-title{font-weight:600;font-size:14px}
+.src-mini-sub{font-size:12.5px;color:var(--fg-muted);margin-top:2px}
+.badge{font-size:12.5px;color:var(--fg-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge.ok{color:var(--accent)}
+.badge.active{color:var(--fg);font-weight:500}
+.badge.err{color:var(--danger)}
+
+.notice{background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;padding:13px 16px;margin-bottom:16px;font-size:13.5px;color:var(--fg-muted)}
+.src-top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:6px}
+.src-name{display:flex;align-items:baseline;gap:9px}
+.src-title{font-size:17px;font-weight:600}
+.src-id{font-size:12px;color:var(--fg-dim)}
+.src-desc{margin:0 0 16px;color:var(--fg-muted);font-size:14px}
+.prompt-box{display:flex;align-items:center;gap:12px;background:var(--inset);border:1px solid var(--border);padding:9px 10px 9px 14px;border-radius:8px}
+.prompt{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
+.copy-btn{flex-shrink:0;border:1px solid var(--border);background:var(--card);color:var(--fg);font:500 12.5px/1 inherit;padding:8px 14px;border-radius:6px;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
+.copy-btn:hover{border-color:var(--accent);color:var(--accent)}
+.copy-btn.copied{border-color:var(--accent);background:rgba(69,200,158,.12);color:var(--accent)}
+
+[hidden]{display:none !important}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border);padding:14px 16px}
+  .brand{padding-bottom:12px}
+  .nav{flex-direction:row}
+  .nav-btn{width:auto}
+  .side-foot{margin-top:12px}
+  .content{padding:24px 18px 56px}
+  .stats-grid{grid-template-columns:1fr}
+  .meta-grid{grid-template-columns:1fr;row-gap:4px}
+}
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <h1>beaverlife</h1>
-    <p class="sub" id="subtitle"></p>
-  </header>
-  <section class="list" id="sources" aria-label="Data sources"></section>
-</main>
+<div class="app">
+  <aside class="sidebar">
+    <div>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        </span>
+        <span class="brand-name">Life Tracker</span>
+      </div>
+      <nav class="nav" aria-label="Primary">
+        <button class="nav-btn active" type="button" data-tab="home">
+          <span class="nav-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+            <span>Home</span>
+          </span>
+        </button>
+        <button class="nav-btn" type="button" data-tab="sources">
+          <span class="nav-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
+            <span>Data Sources</span>
+          </span>
+          <span class="nav-count" id="nav-src-count"></span>
+        </button>
+      </nav>
+    </div>
+    <div class="side-foot">
+      <div class="inst-pill">
+        <span class="dot" id="foot-dot"></span>
+        <span id="foot-status"></span>
+      </div>
+      <button class="theme-btn" type="button" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <main class="content">
+    <section id="tab-home">
+      <p class="eyebrow" id="today-label"></p>
+      <h1 class="page-title">Home</h1>
+
+      <div class="card" id="overview-card"></div>
+
+      <div class="stats-grid">
+        <div class="card" id="stats-card"></div>
+        <div class="card" id="sources-summary-card"></div>
+      </div>
+    </section>
+
+    <section id="tab-sources" hidden>
+      <p class="eyebrow" id="sources-eyebrow">Ingestion</p>
+      <h1 class="page-title">Data Sources</h1>
+      <div id="first-run-notice" class="notice" hidden>
+        First run: storage has not been initialized yet. Copy an instruction below into your local AI agent to select a storage directory and begin importing.
+      </div>
+      <div id="sources-list"></div>
+    </section>
+  </main>
+</div>
+
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
-const FALLBACK_REPO_WELCOME = "https://raw.githubusercontent.com/daya0576/beaverlife/main/WELCOME.md";
+const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
+const THEME_KEY = "life-tracker-theme";
+
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === "light" || saved === "dark") {
+    document.documentElement.setAttribute("data-theme", saved);
+  }
+} catch (_) {}
+
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", cur);
+  try { localStorage.setItem(THEME_KEY, cur); } catch (_) {}
+});
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function buildPrompt(src) {
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString("en-US");
+}
+
+function fmtBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+  const val = b / Math.pow(1024, i);
+  return (i === 0 ? val.toFixed(0) : val.toFixed(val >= 10 ? 1 : 2)) + " " + units[i];
+}
+
+function setTab(tab) {
+  const next = tab === "sources" ? "sources" : "home";
+  document.getElementById("tab-home").hidden = next !== "home";
+  document.getElementById("tab-sources").hidden = next !== "sources";
+  document.querySelectorAll(".nav-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.tab === next);
+  });
+  const targetHash = "#" + next;
+  if (location.hash !== targetHash) {
+    history.replaceState(null, "", targetHash);
+  }
+}
+
+document.querySelectorAll(".nav-btn").forEach(btn => {
+  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+});
+window.addEventListener("hashchange", () => {
+  setTab(location.hash === "#sources" ? "sources" : "home");
+});
+
+function buildPrompt(snap, src) {
   const isHttp = location.protocol === "http:" || location.protocol === "https:";
+  const fallback = (snap.repo_url || "https://github.com/daya0576/beaverlife").replace("github.com", "raw.githubusercontent.com") + "/main/WELCOME.md";
   const url = isHttp
     ? location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md"
-    : FALLBACK_REPO_WELCOME;
+    : fallback;
   return "Read " + url + " and help me import my " + (src.title || src.source) + " data.";
 }
 
@@ -319,8 +538,7 @@ function describeStatus(snap, src) {
     return { text: "Importing · " + src.progress, cls: "active" };
   }
   if (src.category === "idle" && (src.l1_count > 0 || src.l0_count > 0)) {
-    const n = Number(src.l1_count || 0).toLocaleString("en-US");
-    return { text: "Imported · " + n + (src.l1_count === 1 ? " record" : " records"), cls: "ok" };
+    return { text: "Imported · " + fmtNum(src.l1_count) + (src.l1_count === 1 ? " record" : " records"), cls: "ok" };
   }
   if (src.l0_count === 0 && /^1\\//.test(String(src.progress || ""))) {
     return { text: "Not imported", cls: "" };
@@ -347,47 +565,130 @@ function copyText(text) {
 }
 
 function render(snap) {
-  const sub = document.getElementById("subtitle");
-  if (!snap.initialized) {
-    sub.innerHTML = "First run &middot; Storage not initialized yet. Copy an instruction below into your local AI agent to set up storage and start.";
-  } else {
-    const rec = Number((snap.totals && snap.totals.l1_records) || 0).toLocaleString("en-US");
-    const arch = Number((snap.totals && snap.totals.l0_archives) || 0).toLocaleString("en-US");
-    const tail = snap.totals && snap.totals.l0_archives > 0
-      ? arch + (snap.totals.l0_archives === 1 ? " archive" : " archives") + " &middot; " + rec + (snap.totals.l1_records === 1 ? " record" : " records")
-      : "No data imported yet &middot; Copy an instruction below into your local AI agent.";
-    sub.innerHTML = "<code>" + esc(snap.home) + "</code> &middot; " + tail;
-  }
+  const now = new Date();
+  document.getElementById("today-label").textContent = now.toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
 
-  const root = document.getElementById("sources");
   const list = Array.isArray(snap.sources) ? snap.sources : [];
-  if (!list.length) {
-    root.innerHTML = '<div class="empty">No data sources registered.</div>';
-    return;
-  }
+  const totals = snap.totals || {};
+  const byType = totals.l1_by_type || {};
+  const importedSources = snap.initialized
+    ? list.filter(s => s.l0_count > 0 || s.l1_count > 0).length
+    : 0;
 
-  root.innerHTML = list.map((src, idx) => {
-    const st = describeStatus(snap, src);
-    const prompt = buildPrompt(src);
+  document.getElementById("nav-src-count").textContent = String(list.length);
+  const footDot = document.getElementById("foot-dot");
+  footDot.className = "dot" + (snap.initialized ? " ok" : "");
+  document.getElementById("foot-status").textContent =
+    (snap.initialized ? "Ready" : "First run") + " · v" + (snap.version || "0.1.0");
+
+  const repoUrl = snap.repo_url || "https://github.com/daya0576/beaverlife";
+  const repoLabel = repoUrl.replace(/^https?:\\/\\//, "");
+  const storageHtml = snap.initialized
+    ? '<code class="path-code">' + esc(snap.home) + "</code>"
+    : '<div class="uninit-row"><span class="muted">Not initialized yet</span><button class="jump-link" type="button" data-jump="sources">Set up in Data Sources &rarr;</button></div>';
+
+  document.getElementById("overview-card").innerHTML =
+    '<div class="meta-grid">' +
+      '<div class="meta-key">Repository</div>' +
+      '<div class="meta-val"><a class="repo-link" href="' + esc(repoUrl) + '" target="_blank" rel="noreferrer">' + esc(repoLabel) + " &nearr;</a></div>" +
+      '<div class="meta-key">Storage</div>' +
+      '<div class="meta-val">' + storageHtml + "</div>" +
+    "</div>";
+
+  const counts = PRIMITIVES.map(t => Number(byType[t] || 0));
+  const maxCount = Math.max(0, ...counts);
+  const barsHtml = PRIMITIVES.map((t, i) => {
+    const val = counts[i];
+    const h = maxCount > 0 ? Math.max(6, Math.round((val / maxCount) * 116)) : 3;
+    const cls = val === 0 ? "zero" : (val === maxCount ? "peak" : "");
     return (
-      '<div class="row">' +
-        '<div class="top">' +
-          '<div class="name">' +
-            '<span class="title">' + esc(src.title || src.source) + '</span>' +
-            '<span class="id">' + esc(src.source) + '</span>' +
-          '</div>' +
-          '<span class="state ' + st.cls + '">' + esc(st.text) + '</span>' +
-        '</div>' +
-        (src.description ? '<p class="desc">' + esc(src.description) + '</p>' : '') +
-        '<div class="prompt-box">' +
-          '<code class="prompt" id="p-' + idx + '">' + esc(prompt) + '</code>' +
-          '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
-        '</div>' +
-      '</div>'
+      '<div class="bar-col">' +
+        '<span class="bar-count">' + fmtNum(val) + "</span>" +
+        '<div class="bar-fill ' + cls + '" style="height:' + h + 'px"></div>' +
+      "</div>"
     );
   }).join("");
 
-  root.querySelectorAll(".copy-btn").forEach(btn => {
+  const subCls = importedSources > 0 ? "stat-sub" : "stat-sub dim";
+  const subText = snap.initialized
+    ? importedSources + " of " + list.length + (list.length === 1 ? " source" : " sources") + " imported"
+    : "First run · no data imported yet";
+
+  document.getElementById("stats-card").innerHTML =
+    '<div class="stat-top">' +
+      "<div>" +
+        '<p class="stat-heading">Normalized records</p>' +
+        '<p class="big-num">' + fmtNum(totals.l1_records) + "</p>" +
+        '<p class="' + subCls + '">' + esc(subText) + "</p>" +
+      "</div>" +
+      '<div class="kpis">' +
+        '<div><div class="kpi-label">Sources</div><div class="kpi-val">' + importedSources + " / " + list.length + "</div></div>" +
+        '<div><div class="kpi-label">Archives</div><div class="kpi-val">' + fmtNum(totals.l0_archives) + "</div></div>" +
+        '<div><div class="kpi-label">L0 Size</div><div class="kpi-val">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
+      "</div>" +
+    "</div>" +
+    '<div class="bars">' + barsHtml + "</div>" +
+    '<div class="bar-labels">' + PRIMITIVES.map(t => "<span>" + esc(t) + "</span>").join("") + "</div>";
+
+  const miniRows = list.length
+    ? list.map(src => {
+        const st = describeStatus(snap, src);
+        const detail = snap.initialized && src.l0_count > 0
+          ? fmtNum(src.l0_count) + (src.l0_count === 1 ? " archive · " : " archives · ") + fmtBytes(src.l0_bytes)
+          : (src.description || src.source);
+        return (
+          '<div class="src-mini-row">' +
+            "<div>" +
+              '<div class="src-mini-title">' + esc(src.title || src.source) + "</div>" +
+              '<div class="src-mini-sub">' + esc(detail) + "</div>" +
+            "</div>" +
+            '<span class="badge ' + st.cls + '">' + esc(st.text) + "</span>" +
+          "</div>"
+        );
+      }).join("")
+    : '<p class="muted">No sources registered.</p>';
+
+  document.getElementById("sources-summary-card").innerHTML =
+    '<div class="src-mini-head">' +
+      '<span class="stat-heading" style="margin:0">Sources</span>' +
+      '<button class="jump-link" type="button" data-jump="sources">Data Sources &rarr;</button>' +
+    "</div>" +
+    '<div class="src-mini-list">' + miniRows + "</div>";
+
+  document.getElementById("first-run-notice").hidden = Boolean(snap.initialized);
+  document.getElementById("sources-eyebrow").textContent = snap.initialized ? "Ingestion" : "First run · Ingestion";
+
+  const sourcesRoot = document.getElementById("sources-list");
+  sourcesRoot.innerHTML = list.map((src, idx) => {
+    const st = describeStatus(snap, src);
+    const prompt = buildPrompt(snap, src);
+    return (
+      '<div class="card">' +
+        '<div class="src-top">' +
+          '<div class="src-name">' +
+            '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
+            '<code class="src-id">' + esc(src.source) + "</code>" +
+          "</div>" +
+          '<span class="badge ' + st.cls + '">' + esc(st.text) + "</span>" +
+        "</div>" +
+        (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
+        '<div class="prompt-box">' +
+          '<code class="prompt" id="p-' + idx + '">' + esc(prompt) + "</code>" +
+          '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
+        "</div>" +
+      "</div>"
+    );
+  }).join("");
+
+  document.querySelectorAll("[data-jump]").forEach(btn => {
+    btn.addEventListener("click", () => setTab(btn.dataset.jump));
+  });
+
+  sourcesRoot.querySelectorAll(".copy-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const code = document.getElementById("p-" + btn.dataset.idx);
       if (!code) return;
@@ -416,6 +717,7 @@ async function poll() {
   } catch (_) {}
 }
 
+setTab(location.hash === "#sources" ? "sources" : "home");
 render(SNAPSHOT);
 setInterval(poll, 4000);
 </script>
@@ -437,7 +739,7 @@ def create_ui_server(
     config_path: Path | str | None = None,
     cli_cmd: str | None = None,
 ) -> ThreadingHTTPServer:
-    """Create a ThreadingHTTPServer serving the minimal Web UI and live `/welcome/<source>.md`."""
+    """Create a ThreadingHTTPServer serving Life Tracker UI and live `/welcome/<source>.md`."""
     resolved_cli = cli_cmd or detect_cli_command(home)
 
     class Handler(BaseHTTPRequestHandler):
