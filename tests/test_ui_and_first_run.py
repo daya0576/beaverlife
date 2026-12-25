@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -74,7 +75,8 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn("Data Sources", html)
                 self.assertNotIn("WeChat", html)
                 self.assertIn('type="module" src="/static/app.js"', html)
-                self.assertIn('id="calendar"', html)
+                self.assertIn('data-tab="statistics"', html)
+                self.assertIn('id="calendar"', html.split('id="tab-statistics"')[1])
                 for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "style.css"):
                     with urlopen(f"{base}/static/{asset}") as resp:
                         self.assertTrue(resp.read())
@@ -82,6 +84,9 @@ class UiAndFirstRunTest(unittest.TestCase):
                                          "text/css" if asset.endswith(".css") else "text/javascript")
                 with urlopen(f"{base}/api/activity") as resp:
                     self.assertEqual(json.load(resp), {})
+                with urlopen(f"{base}/api/statistics") as resp:
+                    self.assertEqual(json.load(resp), {"today": date.today().isoformat(), "daily": {}, "totals": {}})
+                    self.assertEqual(resp.headers["Cache-Control"], "no-store")
                 with urlopen(f"{base}/api/samples?type=Entity") as resp:
                     self.assertEqual(json.load(resp), [])
                     self.assertEqual(resp.headers["Cache-Control"], "no-store")

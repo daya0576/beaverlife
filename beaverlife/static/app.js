@@ -25,15 +25,23 @@ function renderSourceIcon(src) {
 }
 
 function tabFromHash() {
+  if (location.hash === "#statistics") return "statistics";
   return ["#sources", "#pipelines"].includes(location.hash) ? "sources" : "home";
 }
 
 function setTab(next) {
-  document.documentElement.setAttribute("data-tab", next);
-  if (next !== "home") {
+  if (document.documentElement.dataset.tab !== next) {
     samples.close();
     calendar.clearDay();
   }
+  document.documentElement.dataset.tab = next;
+  for (const button of document.querySelectorAll(".tab-btn")) {
+    const active = button.dataset.tab === next;
+    document.getElementById("tab-" + button.dataset.tab).hidden = !active;
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  if (next === "statistics") calendar.revealDate();
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
     history.replaceState(null, "", targetHash);
@@ -268,7 +276,16 @@ function render(snap) {
 }
 
 const samples = samplePanel();
-const calendar = activityCalendar(samples);
+const statsGrid = document.getElementById("stats-grid");
+function renderStats(totals) {
+  statsGrid.innerHTML = PRIMITIVES.map(type => `
+    <div class="metric">
+      <div class="metric-k prim-label">${PRIMITIVE_ICONS[type]}${type}</div>
+      <div class="metric-v">${totals ? countHtml(totals[type]) : "—"}</div>
+    </div>`).join("");
+}
+renderStats();
+const calendar = activityCalendar(samples, renderStats);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
 const activityError = document.getElementById("activity-error");
@@ -296,7 +313,7 @@ async function getJson(path) {
 }
 
 async function poll() {
-  const activity = getJson("/api/activity").catch(() => null);
+  const activity = getJson("/api/statistics").catch(() => null);
   try {
     const next = await getJson("/api/sources");
     const key = JSON.stringify(next);
@@ -314,16 +331,16 @@ async function poll() {
     notice.hidden = true;
     layout.hidden = false;
 
-    const daily = await activity;
-    if (daily === null) {
+    const statistics = await activity;
+    if (statistics === null) {
       activityError.hidden = false;
-      activityError.textContent = counts ? "Showing the last activity data. Retrying…" : "Activity unavailable. Retrying…";
+      activityError.textContent = counts ? "Showing the last statistics. Retrying…" : "Statistics unavailable. Retrying…";
     } else {
       activityError.hidden = true;
-      document.querySelector(".activity").setAttribute("aria-busy", "false");
-      const signature = JSON.stringify([daily, next.sources.map(s => [s.source, s.title])]);
+      document.getElementById("tab-statistics").setAttribute("aria-busy", "false");
+      const signature = JSON.stringify([statistics, next.sources.map(s => [s.source, s.title])]);
       if (signature !== counts) {
-        calendar.update(daily, next.sources);
+        calendar.update(statistics, next.sources);
         counts = signature;
       }
     }
@@ -337,6 +354,5 @@ async function poll() {
   }
 }
 
-document.documentElement.dataset.tab = tabFromHash();
-if (location.hash === "#pipelines") setTab("sources");
+setTab(tabFromHash());
 poll();

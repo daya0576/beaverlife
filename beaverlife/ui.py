@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +16,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from beaverlife import __version__
-from beaverlife.core.activity import ActivityCache, sample_l1
+from beaverlife.core.activity import ActivityCache, Statistics, sample_l1
 from beaverlife.core.extension import (
     BaseExtension,
     SourceExtension,
@@ -372,8 +373,12 @@ def create_ui_server(
                     self._json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                     return
 
-                if path in ("/api/activity", "/api/samples"):
+                if path in ("/api/activity", "/api/statistics", "/api/samples"):
                     res = resolve_home(home, config_path=config_path)
+                    if path == "/api/statistics":
+                        stats = activity.statistics(res.home) if res.initialized else Statistics()
+                        self._json({"today": date.today().isoformat(), "daily": stats.daily, "totals": stats.totals})
+                        return
                     if path == "/api/activity":
                         self._json(activity.get(res.home) if res.initialized else {})
                         return

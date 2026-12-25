@@ -1,6 +1,7 @@
 """Read-only L1 inspection: calendar counts and bounded random samples."""
 
 from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 import json
 from pathlib import Path
@@ -28,35 +29,51 @@ def _revision(path: Path) -> tuple[int, int, int] | None:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+@dataclass
+class Statistics:
+    totals: dict[str, dict[str, int]] = field(default_factory=dict)
+    daily: DailyCounts = field(default_factory=dict)
+    calendar: DailyCounts = field(default_factory=dict)
+
+
 class ActivityCache:
     """Share one aggregate across requests; invalidate on DB or WAL writes."""
 
     def __init__(self) -> None:
         self._lock = Lock()
         self._key = None
-        self._counts: DailyCounts = {}
+        self._stats = Statistics()
 
     def get(self, home: Path) -> DailyCounts:
+        return self.statistics(home).calendar
+
+    def statistics(self, home: Path) -> Statistics:
         db = home / "core.db"
         with self._lock:
             key = (db, _revision(db), _revision(home / "core.db-wal"))
             if key[1] is None:
-                return {}
+                return Statistics()
             if key == self._key:
-                return self._counts
+                return self._stats
 
-            counts: DailyCounts = {}
+            stats = Statistics()
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                 conn.execute("PRAGMA temp_store=MEMORY")
                 for source, kind, day, count in conn.execute(
                     f"SELECT source, type, {_LOCAL_DAY} AS day, count(*) "
-                    f"FROM l1_primitives WHERE {_DATED} GROUP BY source, type, day"
+                    "FROM l1_primitives GROUP BY source, type, day"
                 ):
+                    totals = stats.totals.setdefault(source, {})
+                    totals[kind] = totals.get(kind, 0) + count
                     if day and "0001-01-01" <= day <= "9999-12-31":
-                        counts.setdefault(source, {}).setdefault(kind, {})[day] = count
+                        series = stats.daily.setdefault(source, {}).setdefault(kind, {})
+                        series[day] = count
+                        # Dated entities contribute to the cards, not the activity calendar.
+                        if kind != "Entity":
+                            stats.calendar.setdefault(source, {})[kind] = series
             self._key = key
-            self._counts = counts
-            return counts
+            self._stats = stats
+            return stats
 
 
 def sample_l1(

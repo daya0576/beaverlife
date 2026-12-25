@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Life Tracker</title>
 <link rel="preload" as="fetch" href="/api/sources" crossorigin>
-<link rel="preload" as="fetch" href="/api/activity" crossorigin>
+<link rel="preload" as="fetch" href="/api/statistics" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="modulepreload" href="/static/heatmap.js">
 <link rel="modulepreload" href="/static/samples.js">
@@ -30,6 +30,12 @@
           <span>Home</span>
         </span>
       </button>
+      <button class="tab-btn" type="button" data-tab="statistics">
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V4m5 12V8"/></svg>
+          <span>Statistics</span>
+        </span>
+      </button>
       <button class="tab-btn" type="button" data-tab="sources">
         <span class="tab-left">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
@@ -49,14 +55,44 @@
 
       <div class="panel" id="overview-card"></div>
 
-      <h2 class="sec-title">Statistics</h2>
+      <h2 class="sec-title">Totals</h2>
       <div class="metric-grid" id="metrics-grid"></div>
       <div class="panel" id="breakdown">
         <div class="breakdown-head"><h2>Records by type</h2><span>Select a count to inspect samples</span></div>
         <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
       </div>
 
-      <section class="panel activity" aria-labelledby="activity-title" aria-busy="true">
+    </section>
+
+    <section id="tab-statistics" aria-busy="true">
+      <header class="page-head statistics-head">
+        <div class="stats-heading">
+          <h1>Statistics</h1>
+          <p id="stats-dates" class="page-sub"></p>
+          <div id="stats-custom" hidden>
+            <input type="date" id="stats-from" aria-label="Start date" min="0001-01-01" max="9999-12-31" required>
+            <span>to</span>
+            <input type="date" id="stats-to" aria-label="End date" min="0001-01-01" max="9999-12-31" required>
+          </div>
+        </div>
+        <div class="stats-filters" role="group" aria-label="Statistics filters">
+          <select id="stats-period" aria-label="Date range">
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week">Last 7 days</option>
+            <option value="month">Last 30 days</option>
+            <option value="mtd">This month</option>
+            <option value="ytd">This year</option>
+            <option value="all">All time</option>
+            <option value="custom">Custom range</option>
+          </select>
+          <select id="activity-source" aria-label="Source"><option value="">All sources</option></select>
+        </div>
+      </header>
+      <div id="activity-error" class="notice" role="status" hidden></div>
+      <div class="metric-grid" id="stats-grid" aria-live="polite"></div>
+      <p class="stats-note" id="stats-note"></p>
+      <section class="panel activity" aria-labelledby="activity-title">
         <div class="activity-head">
           <h2 id="activity-title">Activity</h2>
           <div class="activity-filters">
@@ -66,26 +102,24 @@
               <button type="button">Document</button>
               <button type="button">Media</button>
             </div>
-            <select id="activity-source" aria-label="Activity source"></select>
             <select id="activity-year" aria-label="Activity year"></select>
           </div>
         </div>
-        <div id="activity-error" class="notice" role="status" hidden></div>
         <div class="activity-scroll"><div id="calendar" class="calendar"></div></div>
         <div class="activity-foot">
           <span id="activity-summary"></span>
           <span class="activity-key" aria-hidden="true">Less <i></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i><i data-level="5"></i> More</span>
         </div>
       </section>
+    </section>
 
-      <section id="samples" class="panel" aria-labelledby="sample-title" hidden>
-        <header class="sample-head">
-          <h2 id="sample-title">Samples</h2>
-          <button id="refresh-samples" type="button">Refresh samples</button>
-          <button id="close-samples" type="button" aria-label="Close samples">×</button>
-        </header>
-        <div id="sample-body" aria-live="polite"></div>
-      </section>
+    <section id="samples" class="panel" aria-labelledby="sample-title" hidden>
+      <header class="sample-head">
+        <h2 id="sample-title">Samples</h2>
+        <button id="refresh-samples" type="button">Refresh samples</button>
+        <button id="close-samples" type="button" aria-label="Close samples">×</button>
+      </header>
+      <div id="sample-body" aria-live="polite"></div>
     </section>
 
     <section id="tab-sources">

@@ -30,6 +30,7 @@ class ActivityTest(unittest.TestCase):
                 Media("demo:4", "demo", "2025-01-01T23:59:59", "file:///photo", provenance_refs=refs),
                 Entity("demo:5", "demo", "Alice", "a", time=stamp, provenance_refs=refs),
                 Document("demo:6", "demo", "unknown", "Undated", provenance_refs=refs),
+                Entity("demo:7", "demo", "Bob", "b", provenance_refs=refs),
             ]
             store.put_l1_batch(rows, extension_name="demo", extension_version="1")
             counts = cache.get(home)
@@ -39,11 +40,14 @@ class ActivityTest(unittest.TestCase):
                 "Media": {"2025-01-01": 1},
             })
             self.assertIs(cache.get(home), counts)
+            stats = cache.statistics(home)
+            self.assertEqual(stats.totals["demo"], {"Message": 2, "Document": 2, "Media": 1, "Entity": 2})
+            self.assertEqual(stats.daily["demo"], {**counts["demo"], "Entity": {local_day: 1}})
             store.put_l1(Document("demo:3", "demo", "2025-12-31", "Note", provenance_refs=refs),
                          extension_name="demo", extension_version="1")
             self.assertEqual(cache.get(home)["demo"]["Document"], {"2025-12-31": 1})
 
-            self.assertEqual([r["id"] for r in sample_l1(home, kind="Entity")], ["demo:5"])
+            self.assertEqual({r["id"] for r in sample_l1(home, kind="Entity")}, {"demo:5", "demo:7"})
             self.assertEqual(len(sample_l1(home, day=local_day, kind="Message")), 2)
             self.assertEqual(sample_l1(home, day=local_day, source="other"), [])
             self.assertEqual(sample_l1(home, day=local_day, kind="Entity"), [])
