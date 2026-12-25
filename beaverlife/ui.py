@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape as html_escape
+import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -11,7 +13,7 @@ import shlex
 import shutil
 import sys
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from beaverlife import __version__
 from beaverlife.core.extension import (
@@ -22,11 +24,25 @@ from beaverlife.core.extension import (
     project_source_steps,
 )
 from beaverlife.core.kernel import Kernel, resolve_home
-from beaverlife.core.models import ValidationError
+from beaverlife.core.models import VALID_PRIMITIVE_TYPES, ValidationError
 from beaverlife.extensions import register_builtin_extensions
 
 REPO_URL = "https://github.com/daya0576/beaverlife"
 _WELCOME_SOURCE_RE = re.compile(r"^/welcome/([a-z0-9][a-z0-9_-]*)\.md$")
+
+_PRIMITIVE_ICONS: dict[str, str] = {
+    "Message": '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    "Document": '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>',
+    "Media": '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+    "Entity": '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+}
+
+_SOURCE_ICONS: dict[str, str] = {
+    "wechat": '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 4C5.22 4 2 6.69 2 10c0 1.89 1.05 3.57 2.7 4.67l-.68 2.05a.35.35 0 0 0 .5.42l2.36-1.36c.74.19 1.52.29 2.32.29.31 0 .62-.02.92-.05A5.46 5.46 0 0 1 9.8 14.2c0-3.22 3.13-5.82 7-5.82.19 0 .38.01.57.02C16.59 5.86 13.23 4 9.2 4Zm-2.4 3.9a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/><path d="M16.8 9.6c-3.31 0-6 2.24-6 5s2.69 5 6 5c.66 0 1.3-.09 1.9-.25l1.94 1.12a.3.3 0 0 0 .43-.35l-.56-1.69C21.89 17.51 22.8 16.12 22.8 14.6c0-2.76-2.69-5-6-5Zm-2 2.95a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>',
+    "photo": '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+    "document": '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>',
+    "default": '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>',
+}
 
 
 class _CatalogCollector:
@@ -247,12 +263,8 @@ def render_welcome_markdown(
         lines.extend(
             [
                 f"- **Source:** `{src_id}` ({target_src['description']})",
-                f"- **Pipeline:** `{flow_chain}`" if flow_chain else f"- **Source ID:** `{src_id}`",
-                *(
-                    [f"- **State machine:** {step_chain}"]
-                    if step_chain
-                    else []
-                ),
+                *([f"- **Pipeline:** `{flow_chain}`"] if flow_chain else []),
+                *([f"- **State machine:** {step_chain}"] if step_chain else []),
                 f"- **Current state:** `{target_src['state']}` (`{target_src['category']}`, progress `{target_src['progress']}`)",
                 f"- **Current hint:** {target_src['hint']}",
                 "",
@@ -303,15 +315,237 @@ def render_welcome_markdown(
     return "\n".join(lines)
 
 
+# --- Server-Side Pre-Rendering Helpers (eliminates refresh flash / layout shift) ---
+
+
+def _esc(val: Any) -> str:
+    return html_escape(str("" if val is None else val), quote=True)
+
+
+def _fmt_num(val: Any) -> str:
+    return f"{int(val or 0):,}"
+
+
+def _fmt_bytes(num_bytes: Any) -> str:
+    b = float(num_bytes or 0)
+    if b <= 0:
+        return "0 B"
+    units = ("B", "KB", "MB", "GB", "TB")
+    idx = 0
+    while b >= 1024.0 and idx < len(units) - 1:
+        b /= 1024.0
+        idx += 1
+    if idx == 0:
+        return f"{int(b)} B"
+    return f"{b:.1f} {units[idx]}" if b >= 10 else f"{b:.2f} {units[idx]}"
+
+
+def _describe_status(snap: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
+    if not snap.get("initialized"):
+        return ("Not initialized", "")
+    cat = src.get("category")
+    prog = str(src.get("progress") or "")
+    l0_cnt = int(src.get("l0_count") or 0)
+    l1_cnt = int(src.get("l1_count") or 0)
+    if cat == "failed":
+        return ("Failed", "err")
+    if cat == "running":
+        return (f"Importing · {prog}", "active")
+    if cat == "idle" and (l1_cnt > 0 or l0_cnt > 0):
+        unit = "record" if l1_cnt == 1 else "records"
+        return (f"Imported · {_fmt_num(l1_cnt)} {unit}", "ok")
+    if l0_cnt == 0 and prog.startswith("1/"):
+        return ("Not imported", "")
+    return (f"In progress · {prog}", "active")
+
+
+def _render_source_icon(src: dict[str, Any]) -> str:
+    key = str(src.get("icon") or src.get("source") or "").lower()
+    svg = _SOURCE_ICONS.get(key, _SOURCE_ICONS["default"])
+    cls = f"src-icon {_esc(key)}" if key in _SOURCE_ICONS else "src-icon"
+    return f'<div class="{cls}">{svg}</div>'
+
+
+def _render_pipeline_box(snap: dict[str, Any], src: dict[str, Any]) -> str:
+    steps: list[dict[str, Any]] = list(src.get("steps") or [])
+    pipe: list[dict[str, Any]] = list(src.get("pipeline") or [])
+    if not steps and not pipe:
+        return ""
+    initialized = bool(snap.get("initialized"))
+    step_parts: list[str] = []
+    for i, step in enumerate(steps):
+        raw_status = str(step.get("status") or "pending") if initialized else "pending"
+        badge = "&#10003;" if raw_status == "done" else ("!" if raw_status == "failed" else str(i + 1))
+        sep = '<span class="sm-arrow" aria-hidden="true">&rarr;</span>' if i < len(steps) - 1 else ""
+        label = _esc(step.get("label") or step.get("id"))
+        step_parts.append(
+            f'<span class="sm-step {_esc(raw_status)}">'
+            f'<span class="sm-dot">{badge}</span>'
+            f"<span>{label}</span>"
+            f"</span>{sep}"
+        )
+    flow_label = " → ".join(str(p.get("name")) for p in pipe if p.get("name"))
+    l0_cnt = int(src.get("l0_count") or 0)
+    l0_bytes = int(src.get("l0_bytes") or 0)
+    if initialized:
+        state_label = f"state: {src.get('state') or 'idle'}"
+        if l0_cnt > 0:
+            state_label += f" · {_fmt_num(l0_cnt)} L0 ({_fmt_bytes(l0_bytes)})"
+    else:
+        state_label = f"state: {src.get('state') or 'uninitialized'}"
+    steps_html = f'<div class="sm-steps">{"".join(step_parts)}</div>' if step_parts else ""
+    return (
+        f'<div class="sm-box">{steps_html}'
+        '<div class="sm-foot">'
+        f'<span class="sm-flow">{_esc(flow_label)}</span>'
+        f'<span class="sm-state">{_esc(state_label)}</span>'
+        "</div></div>"
+    )
+
+
+def _build_prompt(snap: dict[str, Any], src: dict[str, Any], origin: str | None) -> str:
+    if origin:
+        url = f"{origin.rstrip('/')}/welcome/{quote(str(src['source']))}.md"
+    else:
+        repo = str(snap.get("repo_url") or REPO_URL)
+        url = repo.replace("github.com", "raw.githubusercontent.com") + "/main/WELCOME.md"
+    title = src.get("title") or src.get("source")
+    return f"Read {url} and help me import my {title} data."
+
+
+def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[str, str]:
+    sources: list[dict[str, Any]] = list(snapshot.get("sources") or [])
+    totals: dict[str, Any] = dict(snapshot.get("totals") or {})
+    by_type: dict[str, Any] = dict(totals.get("l1_by_type") or {})
+    initialized = bool(snapshot.get("initialized"))
+    imported_sources = sum(1 for s in sources if (s.get("l0_count") or 0) > 0 or (s.get("l1_count") or 0) > 0) if initialized else 0
+
+    repo_url = str(snapshot.get("repo_url") or REPO_URL)
+    repo_label = re.sub(r"^https?://", "", repo_url)
+    if initialized:
+        storage_html = f'<code class="inline-code">{_esc(snapshot.get("home"))}</code>'
+    else:
+        storage_html = (
+            '<div class="row-between">'
+            '<span style="color:var(--muted)">Not initialized</span>'
+            '<button class="text-btn" type="button" data-jump="sources">Choose storage via Data Sources &rarr;</button>'
+            "</div>"
+        )
+
+    overview_html = (
+        '<div class="kv">'
+        '<div class="kv-k">Repository</div>'
+        f'<div class="kv-v"><a class="ext-link" href="{_esc(repo_url)}" target="_blank" rel="noreferrer">{_esc(repo_label)}</a></div>'
+        '<div class="kv-k">Storage</div>'
+        f'<div class="kv-v">{storage_html}</div>'
+        "</div>"
+    )
+
+    metrics_html = (
+        f'<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">{imported_sources} / {len(sources)}</div></div>'
+        f'<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">{_fmt_num(totals.get("l0_archives"))}</div></div>'
+        f'<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">{_esc(_fmt_bytes(totals.get("l0_bytes")))}</div></div>'
+        f'<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">{_fmt_num(totals.get("l1_records"))}</div></div>'
+    )
+
+    total_l1 = max(0, int(totals.get("l1_records") or 0))
+    type_rows: list[str] = []
+    for prim in VALID_PRIMITIVE_TYPES:
+        val = int(by_type.get(prim) or 0)
+        pct = max(2 if val > 0 else 0, round((val / total_l1) * 100)) if total_l1 > 0 else 0
+        icon_svg = _PRIMITIVE_ICONS.get(prim, "")
+        type_rows.append(
+            "<tr>"
+            f'<td class="type-name"><span class="prim-label">{icon_svg}<span>{_esc(prim)}</span></span></td>'
+            f'<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:{pct}%"></div></div></td>'
+            f'<td class="type-num">{_fmt_num(val)}</td>'
+            "</tr>"
+        )
+
+    prompt_idx = 0
+    group_blocks: list[str] = []
+    for prim in VALID_PRIMITIVE_TYPES:
+        group_items = [s for s in sources if (s.get("group") or "Message") == prim]
+        prim_records = int(by_type.get(prim) or 0)
+        src_word = "source" if len(group_items) == 1 else "sources"
+        count_label = f"{len(group_items)} {src_word}"
+        if initialized and prim_records > 0:
+            count_label += f" · {_fmt_num(prim_records)} records"
+
+        if group_items:
+            cards: list[str] = []
+            for src in group_items:
+                idx = prompt_idx
+                prompt_idx += 1
+                st_text, st_cls = _describe_status(snapshot, src)
+                prompt = _build_prompt(snapshot, src, origin)
+                desc_html = f'<p class="src-desc">{_esc(src["description"])}</p>' if src.get("description") else ""
+                cards.append(
+                    '<div class="panel">'
+                    '<div class="src-head">'
+                    '<div class="src-ident">'
+                    f"{_render_source_icon(src)}"
+                    '<div class="src-meta">'
+                    '<div class="src-title-wrap">'
+                    f'<span class="src-title">{_esc(src.get("title") or src["source"])}</span>'
+                    f'<code class="src-slug">{_esc(src["source"])}</code>'
+                    "</div>"
+                    f"{desc_html}"
+                    "</div>"
+                    "</div>"
+                    f'<span class="status {st_cls}">{_esc(st_text)}</span>'
+                    "</div>"
+                    f"{_render_pipeline_box(snapshot, src)}"
+                    '<div class="prompt-row">'
+                    f'<code class="prompt-text" id="p-{idx}">{_esc(prompt)}</code>'
+                    f'<button class="copy-btn" type="button" data-idx="{idx}">Copy</button>'
+                    "</div>"
+                    "</div>"
+                )
+            body_html = "".join(cards)
+        else:
+            body_html = f'<div class="group-empty">No {_esc(prim.lower())} sources registered yet.</div>'
+
+        group_blocks.append(
+            '<div class="src-group">'
+            '<div class="group-head">'
+            f'<span class="group-title">{_PRIMITIVE_ICONS.get(prim, "")}<span>{_esc(prim)}</span></span>'
+            f'<span class="group-count">{_esc(count_label)}</span>'
+            "</div>"
+            f"{body_html}"
+            "</div>"
+        )
+
+    return {
+        "ver_label": f"v{_esc(snapshot.get('version') or __version__)}",
+        "nav_src_count": str(len(sources)),
+        "home_sub": "Personal context store overview."
+        if initialized
+        else "First run — storage has not been initialized yet.",
+        "overview_card": overview_html,
+        "metrics_grid": metrics_html,
+        "type_table": "".join(type_rows),
+        "sources_sub": "Copy a prompt into your local AI agent to guide ingestion."
+        if initialized
+        else "First run: copy a prompt below into your local AI agent to pick a storage directory and start importing.",
+        "sources_list": "".join(group_blocks),
+    }
+
+
 _HTML_TEMPLATE = """<!doctype html>
-<html lang="en">
+<html lang="en" data-tab="home">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Life Tracker</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23fafafa'/%3E%3C/svg%3E">
+<script>
+document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : "home");
+</script>
 <style>
 :root{
+  color-scheme:light dark;
   --bg:#fbfbfc;
   --rail:#f4f4f6;
   --surface:#ffffff;
@@ -349,6 +583,13 @@ body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",Ari
 a{color:inherit;text-decoration:none}
 code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 
+html[data-tab="home"] #tab-sources{display:none}
+html[data-tab="sources"] #tab-home{display:none}
+html[data-tab="home"] .tab-btn[data-tab="home"],
+html[data-tab="sources"] .tab-btn[data-tab="sources"]{background:var(--active-bg);color:var(--fg);font-weight:500}
+html[data-tab="home"] .tab-btn[data-tab="home"] .tab-left svg,
+html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
+
 .layout{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}
 .rail{background:var(--rail);border-right:1px solid var(--border);padding:26px 14px;display:flex;flex-direction:column;gap:22px}
 .title-lockup{padding:0 10px;display:flex;align-items:baseline;justify-content:space-between}
@@ -358,10 +599,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .tabs{display:flex;flex-direction:column;gap:3px}
 .tab-btn{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:transparent;color:var(--muted);font:13.5px/1.4 inherit;padding:8px 10px;border-radius:6px;cursor:pointer;text-align:left}
 .tab-btn:hover{background:var(--hover-bg);color:var(--fg)}
-.tab-btn.active{background:var(--active-bg);color:var(--fg);font-weight:500}
 .tab-left{display:flex;align-items:center;gap:9px}
 .tab-left svg{flex-shrink:0;opacity:.85}
-.tab-btn.active .tab-left svg{opacity:1}
 .tab-count{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 
 .main{padding:34px 48px 72px;max-width:920px;width:100%}
@@ -420,17 +659,17 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .status.err{color:var(--err)}
 .src-desc{margin:0;color:var(--muted);font-size:13.5px}
 
-.sm-box{margin:0 0 13px;padding:11px 13px;border:1px solid var(--border-soft);border-radius:7px;background:#fcfcfd}
+.sm-box{margin:0 0 13px;padding:11px 13px;border:1px solid var(--border-soft);border-radius:7px;background:var(--code-bg)}
 .sm-steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .sm-step{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dim);padding:3px 9px 3px 6px;border-radius:999px;border:1px solid transparent;font-variant-numeric:tabular-nums}
 .sm-dot{width:17px;height:17px;border-radius:50%;display:inline-grid;place-items:center;font-size:10.5px;font-weight:600;border:1px solid var(--border);color:var(--dim);background:var(--surface);flex-shrink:0}
 .sm-step.done{color:var(--fg)}
-.sm-step.done .sm-dot{border-color:rgba(21,128,61,.35);background:rgba(21,128,61,.09);color:var(--ok)}
+.sm-step.done .sm-dot{border-color:rgba(22,121,76,.38);background:rgba(22,121,76,.12);color:var(--ok)}
 .sm-step.waiting,.sm-step.running{color:var(--fg);font-weight:500;background:var(--surface);border-color:var(--border)}
 .sm-step.waiting .sm-dot,.sm-step.running .sm-dot{border-color:var(--fg);background:var(--fg);color:var(--surface)}
-.sm-step.failed{color:var(--err);font-weight:500;background:rgba(185,28,28,.04);border-color:rgba(185,28,28,.25)}
+.sm-step.failed{color:var(--err);font-weight:500;background:rgba(180,35,24,.06);border-color:rgba(180,35,24,.28)}
 .sm-step.failed .sm-dot{border-color:var(--err);background:var(--err);color:var(--surface)}
-.sm-arrow{color:var(--border);font-size:12px;user-select:none}
+.sm-arrow{color:var(--dim);opacity:.55;font-size:12px;user-select:none}
 .sm-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 16px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);font-size:11.5px;color:var(--dim)}
 .sm-flow{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}
 .sm-state{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:nowrap}
@@ -441,7 +680,6 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .copy-btn:hover{border-color:var(--fg)}
 .copy-btn.copied{border-color:var(--ok);color:var(--ok)}
 
-[hidden]{display:none !important}
 @media (max-width:780px){
   .layout{grid-template-columns:1fr}
   .rail{border-right:0;border-bottom:1px solid var(--border);padding:14px 18px;gap:10px}
@@ -458,10 +696,10 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   <aside class="rail">
     <div class="title-lockup">
       <span class="app-name">Life Tracker</span>
-      <span class="ver" id="ver-label"></span>
+      <span class="ver" id="ver-label">__SSR_VER_LABEL__</span>
     </div>
     <nav class="tabs" aria-label="Navigation">
-      <button class="tab-btn active" type="button" data-tab="home">
+      <button class="tab-btn" type="button" data-tab="home">
         <span class="tab-left">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
           <span>Home</span>
@@ -472,40 +710,41 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
           <span>Data Sources</span>
         </span>
-        <span class="tab-count" id="nav-src-count"></span>
+        <span class="tab-count" id="nav-src-count">__SSR_NAV_SRC_COUNT__</span>
       </button>
     </nav>
   </aside>
 
-  <main class="main">
+  <main class="main" id="app-main">
     <section id="tab-home">
       <header class="page-head">
         <h1>Home</h1>
-        <p class="page-sub" id="home-sub"></p>
+        <p class="page-sub" id="home-sub">__SSR_HOME_SUB__</p>
       </header>
 
-      <div class="panel" id="overview-card"></div>
+      <div class="panel" id="overview-card">__SSR_OVERVIEW_CARD__</div>
 
       <h2 class="sec-title">Statistics</h2>
-      <div class="metric-grid" id="metrics-grid"></div>
+      <div class="metric-grid" id="metrics-grid">__SSR_METRICS_GRID__</div>
 
       <div class="panel" style="margin-top:12px;padding-top:10px;padding-bottom:10px">
-        <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
+        <table class="type-table" id="type-table" aria-label="Records by primitive type">__SSR_TYPE_TABLE__</table>
       </div>
     </section>
 
-    <section id="tab-sources" hidden>
+    <section id="tab-sources">
       <header class="page-head">
         <h1>Data Sources</h1>
-        <p class="page-sub" id="sources-sub"></p>
+        <p class="page-sub" id="sources-sub">__SSR_SOURCES_SUB__</p>
       </header>
-      <div id="sources-list"></div>
+      <div id="sources-list">__SSR_SOURCES_LIST__</div>
     </section>
   </main>
 </div>
 
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
+const SSR_ORIGIN = /*__SSR_ORIGIN__*/null;
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
 const PRIMITIVE_ICONS = {
   Message: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
@@ -547,11 +786,7 @@ function fmtBytes(bytes) {
 
 function setTab(tab) {
   const next = tab === "sources" ? "sources" : "home";
-  document.getElementById("tab-home").hidden = next !== "home";
-  document.getElementById("tab-sources").hidden = next !== "sources";
-  document.querySelectorAll(".tab-btn").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.tab === next);
-  });
+  document.documentElement.setAttribute("data-tab", next);
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
     history.replaceState(null, "", targetHash);
@@ -562,7 +797,28 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 });
 window.addEventListener("hashchange", () => {
-  setTab(location.hash === "#sources" ? "sources" : "home");
+  document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : "home");
+});
+
+document.getElementById("app-main").addEventListener("click", e => {
+  const jumpBtn = e.target.closest("[data-jump]");
+  if (jumpBtn) {
+    setTab(jumpBtn.dataset.jump);
+    return;
+  }
+  const copyBtn = e.target.closest(".copy-btn");
+  if (copyBtn) {
+    const code = document.getElementById("p-" + copyBtn.dataset.idx);
+    if (!code) return;
+    copyText(code.textContent || "").then(() => {
+      copyBtn.textContent = "Copied";
+      copyBtn.classList.add("copied");
+      setTimeout(() => {
+        copyBtn.textContent = "Copy";
+        copyBtn.classList.remove("copied");
+      }, 1500);
+    });
+  }
 });
 
 function buildPrompt(snap, src) {
@@ -744,25 +1000,6 @@ function render(snap) {
       "</div>"
     );
   }).join("");
-
-  document.querySelectorAll("[data-jump]").forEach(btn => {
-    btn.addEventListener("click", () => setTab(btn.dataset.jump));
-  });
-
-  sourcesRoot.querySelectorAll(".copy-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const code = document.getElementById("p-" + btn.dataset.idx);
-      if (!code) return;
-      copyText(code.textContent || "").then(() => {
-        btn.textContent = "Copied";
-        btn.classList.add("copied");
-        setTimeout(() => {
-          btn.textContent = "Copy";
-          btn.classList.remove("copied");
-        }, 1500);
-      });
-    });
-  });
 }
 
 async function poll() {
@@ -778,8 +1015,9 @@ async function poll() {
   } catch (_) {}
 }
 
-setTab(location.hash === "#sources" ? "sources" : "home");
-render(SNAPSHOT);
+if ((location.protocol === "http:" || location.protocol === "https:") && SSR_ORIGIN !== location.origin) {
+  render(SNAPSHOT);
+}
 setInterval(poll, 4000);
 </script>
 </body>
@@ -787,9 +1025,23 @@ setInterval(poll, 4000);
 """
 
 
-def render_ui_html(snapshot: dict[str, Any]) -> str:
+def render_ui_html(snapshot: dict[str, Any], *, origin: str | None = None) -> str:
+    frags = _ssr_fragments(snapshot, origin=origin)
     payload = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
-    return _HTML_TEMPLATE.replace("/*__SNAPSHOT__*/{}", payload)
+    origin_json = json.dumps(origin, ensure_ascii=False)
+    html = (
+        _HTML_TEMPLATE.replace("/*__SNAPSHOT__*/{}", payload)
+        .replace("/*__SSR_ORIGIN__*/null", origin_json)
+        .replace("__SSR_VER_LABEL__", frags["ver_label"])
+        .replace("__SSR_NAV_SRC_COUNT__", frags["nav_src_count"])
+        .replace("__SSR_HOME_SUB__", frags["home_sub"])
+        .replace("__SSR_OVERVIEW_CARD__", frags["overview_card"])
+        .replace("__SSR_METRICS_GRID__", frags["metrics_grid"])
+        .replace("__SSR_TYPE_TABLE__", frags["type_table"])
+        .replace("__SSR_SOURCES_SUB__", frags["sources_sub"])
+        .replace("__SSR_SOURCES_LIST__", frags["sources_list"])
+    )
+    return html
 
 
 def create_ui_server(
@@ -807,13 +1059,31 @@ def create_ui_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
-        def _send_bytes(self, status: HTTPStatus, content_type: str, body: bytes) -> None:
+        def _send_bytes(
+            self,
+            status: HTTPStatus,
+            content_type: str,
+            body: bytes,
+            *,
+            etag: str | None = None,
+        ) -> None:
             self.send_response(int(status))
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if etag is not None:
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("ETag", etag)
+            else:
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            if body:
+                self.wfile.write(body)
+
+        def _request_origin(self) -> str | None:
+            host_hdr = self.headers.get("Host")
+            if not host_hdr:
+                return None
+            return f"http://{host_hdr}"
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
@@ -822,8 +1092,12 @@ def create_ui_server(
             try:
                 if path in ("/", "/index.html"):
                     snap = build_snapshot(home, config_path=config_path)
-                    html = render_ui_html(snap).encode("utf-8")
-                    self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html)
+                    html = render_ui_html(snap, origin=self._request_origin()).encode("utf-8")
+                    etag = f'"{hashlib.sha256(html).hexdigest()[:20]}"'
+                    if self.headers.get("If-None-Match") == etag:
+                        self._send_bytes(HTTPStatus.NOT_MODIFIED, "text/html; charset=utf-8", b"", etag=etag)
+                        return
+                    self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html, etag=etag)
                     return
 
                 if path == "/api/sources":
