@@ -1,7 +1,6 @@
 """Exercise the complete snapshot, retrieval and read-only UI against a local fixture."""
 
 from contextlib import closing, contextmanager
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Thread
@@ -10,9 +9,7 @@ from urllib.request import urlopen
 
 import pytest
 
-from beaverlife.core.activity import ActivityCache, timeline_l1
 from beaverlife.core.kernel import Kernel
-from beaverlife.core.models import Document, ValidationError
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.ui import create_ui_server
 
@@ -65,11 +62,8 @@ def library(tmp_path):
         def do_GET(self):
             assert self.headers["x-api-key"] == "test-key"
             calls.append(self.path)
-            if self.path.endswith("/thumbnail?size=thumbnail"):
-                self.reply(b"small", "image/webp")
-            else:
-                assert self.path == "/api/assets/first/original"
-                self.reply(b"full", "image/jpeg")
+            assert self.path == "/api/assets/first/original"
+            self.reply(b"full", "image/jpeg")
 
     with serve(ThreadingHTTPServer(("127.0.0.1", 0), Handler)) as url, closing(Kernel(tmp_path)) as kernel:
         register_builtin_extensions(kernel)
@@ -102,41 +96,20 @@ def test_metadata_deltas_and_binary_retrieval(library):
     assert calls[-1] == "/api/assets/first/original"
 
 
-def test_timeline_api(library):
+def test_statistics_only_exposes_counts(library):
     kernel, _, calls = library
     kernel.act("immich", "import")
     with serve(create_ui_server(port=0, home=kernel.home)) as base:
-        with urlopen(base + "/api/timeline?day=2024-02-29&type=Media&source=immich") as response:
-            item, = json.load(response)
-            assert item["time"] == "01:00" and item["text"] == "London"
-            assert "metadata" not in item
-        with urlopen(base + "/api/thumbnail?id=" + item["id"]) as response:
-            assert response.read() == b"small" and response.headers["Cache-Control"] == "no-store"
-        assert calls[-1] == "/api/assets/first/thumbnail?size=thumbnail"
-        for path in ("timeline?day=2023-02-29", "timeline?day=2024-02-29&offset=-1", "timeline?type=Entity",
-                     "timeline?day=2024-02-29&day=2024-03-01", "thumbnail?id=immich:unknown"):
+        with urlopen(base + "/api/statistics") as response:
+            stats = json.load(response)
+            assert stats["daily"]["immich"]["Media"]["2024-02-29"] == 1
+            assert stats["totals"]["immich"] == {"Media": 2, "Entity": 1}
+            assert "bridge.jpg" not in json.dumps(stats)
+        for path in ("timeline?day=2024-02-29", "thumbnail?id=immich:unknown"):
             with pytest.raises(HTTPError) as err:
                 urlopen(base + "/api/" + path)
-            assert err.value.code in (400, 404)
-        assert len(calls) == 4
-
-
-def test_stable_local_pages(tmp_path):
-    with closing(Kernel(tmp_path)) as kernel:
-        record, _ = kernel.store.put_l0_bytes("demo", b"test")
-        stamp = "2024-01-01T23:30:00-04:00"
-        local = datetime.fromisoformat(stamp).astimezone()
-        day = local.date().isoformat()
-        kernel.store.put_l1_batch([
-            Document(f"demo:{i:02d}", "demo", stamp, "Entry", "x" * 2000, provenance_refs=[record.ref])
-            for i in reversed(range(13))
-        ], extension_name="demo", extension_version="1")
-        assert ActivityCache().get(tmp_path)["demo"]["Document"] == {day: 13}
-        rows = timeline_l1(tmp_path, day=day) + timeline_l1(tmp_path, day=day, offset=10)
-        assert [r["id"] for r in rows] == [f"demo:{i:02d}" for i in range(13)]
-        assert rows[0]["time"] == local.strftime("%H:%M") and len(rows[0]["text"]) == 500
-        with pytest.raises(ValidationError):
-            timeline_l1(tmp_path, day=day, kind="Entity")
+            assert err.value.code == 404
+        assert len(calls) == 3
 
 
 def test_missing_key_and_redirect_are_safe(tmp_path):

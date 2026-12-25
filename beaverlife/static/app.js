@@ -1,5 +1,5 @@
 import { esc, countHtml, fmtBytes } from "./format.js";
-import { timeline } from "./timeline.js";
+import { activityCalendar } from "./heatmap.js";
 import { samplePanel } from "./samples.js";
 import { dataFlow } from "./flow.js";
 
@@ -29,7 +29,7 @@ function renderSourceIcon(src) {
 }
 
 function tabFromHash() {
-  if (["#statistics", "#timeline"].includes(location.hash)) return "timeline";
+  if (["#statistics", "#timeline"].includes(location.hash)) return "statistics";
   if (location.hash === "#flow") return "flow";
   return ["#connections", "#sources", "#pipelines"].includes(location.hash) ? "connections" : "home";
 }
@@ -44,7 +44,10 @@ function setTab(next) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (changed && next === "timeline") refreshTimeline();
+  if (changed && next === "statistics") {
+    calendar.revealDate();
+    refreshStatistics();
+  }
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
     history.replaceState(null, "", targetHash);
@@ -398,7 +401,7 @@ function render(snap) {
 const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const samples = samplePanel();
-const historyView = timeline(getJson, PRIMITIVE_ICONS);
+const calendar = activityCalendar(PRIMITIVE_ICONS);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
 const activityError = document.getElementById("activity-error");
@@ -423,17 +426,17 @@ async function getJson(path) {
   return response.json();
 }
 
-async function refreshTimeline() {
-  if (!catalog || document.documentElement.dataset.tab !== "timeline") return;
+async function refreshStatistics() {
+  if (!catalog || document.documentElement.dataset.tab !== "statistics") return;
   const current = catalog;
   try {
     const statistics = await getJson("/api/statistics");
     if (current !== catalog) return;
-    historyView.update(statistics, current.sources);
+    calendar.update(statistics, current.sources);
     activityError.hidden = true;
   } catch {
     activityError.hidden = false;
-    activityError.textContent = "Timeline unavailable. Retrying…";
+    activityError.textContent = "Statistics unavailable. Retrying…";
   }
 }
 
@@ -444,7 +447,7 @@ async function poll() {
     if (key !== snapshot) {
       if (home !== next.home) {
         samples.close();
-        historyView.reset();
+        calendar.reset();
         home = next.home;
       }
       render(next);
@@ -455,7 +458,7 @@ async function poll() {
     notice.hidden = true;
     layout.hidden = false;
 
-    await refreshTimeline();
+    await refreshStatistics();
   } catch {
     clearTimeout(loading);
     notice.hidden = false;

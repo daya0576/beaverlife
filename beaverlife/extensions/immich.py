@@ -154,14 +154,12 @@ class ImmichToL0(SnapshotSource):
             ctx.data["stats"] = {"scanned": scanned, "changed": changed}
 
     def read_blob(self, ctx, record, inner_path=None):
-        asset_id, _, variant = (inner_path or "").partition("/")
-        if not _ID.fullmatch(asset_id) or variant not in ("", "thumbnail"):
+        asset_id = inner_path or ""
+        if not _ID.fullmatch(asset_id):
             raise IngestionError("Invalid Immich asset reference.")
         client = _Client(ctx)
         if record.metadata["server"] != client.server:
             raise IngestionError("Restore the original Immich server URL to load this asset.")
-        if variant:
-            return client.request(f"/assets/{asset_id}/thumbnail?size=thumbnail", limit=8 * 1024 * 1024)
         return client.request(f"/assets/{asset_id}/original")
 
 

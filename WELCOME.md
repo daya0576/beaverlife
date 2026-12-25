@@ -44,13 +44,14 @@ terminal may need Full Disk Access. Do not change permissions automatically.
 | `rss` | No default; one connection per RSS or Atom feed | `-p url=https://example.org/feed.xml` (required on start or first import) |
 
 For Immich, confirm library scope and UI access first. Anyone who can reach the
-UI can browse timeline records and thumbnails. Use one trusted server (prefer HTTPS;
+UI can inspect record samples on Home. Use one trusted server (prefer HTTPS;
 a plain HTTP connection exposes the key on the network). Enter the server root
-or API URL and a read-only API key in separate local prompts. Allow asset reads
-and thumbnail views; original downloads are only needed for binary retrieval.
+or API URL and a read-only API key in separate local prompts. Allow asset reads;
+original downloads are only needed for binary retrieval.
 Import and sync scan the visible timeline and archive only new or changed metadata.
-Timeline requests thumbnails on demand. Verify with search only unless the user
-explicitly requests an original: `get` materializes it in the local cache. Deleting or hiding an asset does not erase prior snapshots.
+Statistics uses daily counts only. Verify with search unless the user explicitly
+requests an original: `get` materializes it in the local cache. Deleting or hiding
+an asset does not erase prior snapshots.
 
 For separate Apple Mail accounts, check `beaverlife pipelines --source apple-mail`
 first. Confirm each local account directory and a short display label with the user.

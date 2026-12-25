@@ -77,10 +77,12 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn('id="tab-flow"', html)
                 self.assertNotIn("WeChat", html)
                 self.assertIn('type="module" src="/static/app.js"', html)
-                self.assertIn('data-tab="timeline"', html)
-                self.assertIn('id="timeline-month"', html)
+                self.assertIn('data-tab="statistics"', html)
+                self.assertIn('id="stats-date"', html)
+                self.assertIn('id="calendar"', html)
+                self.assertIn('id="history-summary"', html)
                 self.assertNotIn('id="stats-period"', html)
-                for asset in ("app.js", "format.js", "timeline.js", "samples.js", "flow.js", "style.css"):
+                for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "flow.js", "style.css"):
                     with urlopen(f"{base}/static/{asset}") as resp:
                         self.assertTrue(resp.read())
                         self.assertEqual(resp.headers.get_content_type(),
