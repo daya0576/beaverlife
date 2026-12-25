@@ -72,6 +72,7 @@ export function activityCalendar(samples, renderStats) {
     const days = [];
     for (const date = new Date(first); date.getUTCFullYear() === first.getUTCFullYear(); date.setUTCDate(date.getUTCDate() + 1)) {
       const key = date.toISOString().slice(0, 10);
+      if (key > stats.today) break;
       const count = selected.reduce((sum, type) => sum + (data[type]?.[key] || 0), 0);
       days.push({ key, count });
     }
@@ -83,7 +84,8 @@ export function activityCalendar(samples, renderStats) {
     // Rank non-empty days within this selection so a single spike cannot wash out the year.
     const breaks = [1,2,3,4].map(i => active[Math.floor((active.length - 1) * i / 5)]);
     const uniform = active[0] === active.at(-1);
-    grid.style.setProperty("--weeks", Math.ceil((days.length + offset) / 7));
+    const weeks = Math.ceil((days.length + offset) / 7);
+    grid.style.setProperty("--weeks", weeks);
     const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
     let html = ["Mon", "Wed", "Fri"].map((label, i) =>
       `<span class="weekday" style="grid-area:${2+i*2}/1">${label}</span>`).join("");
@@ -91,7 +93,8 @@ export function activityCalendar(samples, renderStats) {
       const col = 2 + Math.floor((offset + i) / 7);
       const row = 2 + (offset + i) % 7;
       if (key.endsWith("-01")) {
-        html += `<span style="grid-area:1/${col}/auto/span 3">${months[Number(key.slice(5,7))-1]}</span>`;
+        const position = i && col > weeks - 1 ? `${weeks + 1};justify-self:end` : `${col};justify-self:start`;
+        html += `<span style="grid-area:1/${position}">${months[Number(key.slice(5,7))-1]}</span>`;
       }
       const level = !count ? 0 : uniform ? 3 : 1 + breaks.filter(b => count > b).length;
       const label = `${key}: ${count.toLocaleString("en-US")} ${count === 1 ? "record" : "records"}`;
@@ -108,6 +111,7 @@ export function activityCalendar(samples, renderStats) {
     const scroll = grid.parentElement;
     if (!scroll.clientWidth || !stats) return;
     const target = [...grid.querySelectorAll(".in-range")].at(-1) ||
+      grid.querySelector(`[data-date="${stats.today}"]`) ||
       [...grid.querySelectorAll('.day:not([data-level="0"])')].at(-1);
     if (!target) return;
     const right = target.getBoundingClientRect().right - scroll.getBoundingClientRect().right;
@@ -126,9 +130,11 @@ export function activityCalendar(samples, renderStats) {
 
   function update(next, sources) {
     const first = !stats;
+    const dayChanged = stats?.today !== next.today;
     const previousSource = first ? params.get("source") : source.value;
     const previousYear = year.value || params.get("year");
     stats = next;
+    start.max = end.max = stats.today;
     const names = new Map(sources.map(item => [item.source, item.title]));
     for (const id of Object.keys(stats.totals)) if (!names.has(id)) names.set(id, id);
     source.replaceChildren(new Option("All sources", ""), ...[...names].map(([id, title]) => new Option(title, id)));
@@ -136,7 +142,7 @@ export function activityCalendar(samples, renderStats) {
     const available = new Set([stats.today.slice(0, 4)]);
     for (const series of Object.values(stats.daily)) {
       for (const days of Object.values(series)) {
-        for (const day of Object.keys(days)) available.add(day.slice(0,4));
+        for (const day of Object.keys(days)) if (day <= stats.today) available.add(day.slice(0,4));
       }
     }
     year.replaceChildren(...[...available].sort().reverse().map(y => new Option(y, y)));
@@ -151,7 +157,7 @@ export function activityCalendar(samples, renderStats) {
           to = end.value;
         } else period.value = "today";
       } else if (!params.has("period") && available.has(previousYear)) {
-        period.value = "custom";
+        period.value = stats.today.startsWith(previousYear) ? "ytd" : "custom";
         from = previousYear + "-01-01";
         to = previousYear + "-12-31";
       }
@@ -160,7 +166,7 @@ export function activityCalendar(samples, renderStats) {
     else setRange(...dateRange(period.value, stats.today));
     if (!to && available.has(previousYear)) year.value = previousYear;
     draw();
-    if (first || previousYear !== year.value) revealDate();
+    if (dayChanged || previousYear !== year.value) revealDate();
   }
 
   function applyFilters() {
@@ -203,8 +209,13 @@ export function activityCalendar(samples, renderStats) {
     applyFilters();
   });
   year.addEventListener("change", () => {
-    period.value = "custom";
-    setRange(year.value + "-01-01", year.value + "-12-31");
+    if (stats.today.startsWith(year.value)) {
+      period.value = "ytd";
+      setRange(...dateRange("ytd", stats.today));
+    } else {
+      period.value = "custom";
+      setRange(year.value + "-01-01", year.value + "-12-31");
+    }
     applyFilters();
   });
   source.addEventListener("change", applyFilters);

@@ -177,7 +177,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .activity-types button:hover{color:var(--fg)}
 .activity-types [aria-pressed=true]{background:var(--surface);color:var(--fg);box-shadow:0 1px 3px #0001}
 .activity-scroll{overflow-x:auto;margin:16px 0 12px;padding:2px;scrollbar-width:thin}
-.calendar{display:grid;min-width:610px;grid-template-columns:30px repeat(var(--weeks),minmax(0,1fr));grid-template-rows:18px repeat(7,auto);gap:3px;color:var(--muted);font-size:11px;line-height:1}
+.calendar{display:grid;min-width:calc(30px + var(--weeks) * 11px);grid-template-columns:30px repeat(var(--weeks),minmax(8px,14px));grid-template-rows:18px repeat(7,minmax(8px,auto));gap:3px;color:var(--muted);font-size:11px;line-height:1}
 .calendar span{align-self:center}
 .calendar::before,.calendar .weekday{position:sticky;left:0;background:var(--surface);z-index:1}
 .calendar::before{content:"";grid-area:1/1/9/2;box-shadow:-3px 0 var(--surface)}
