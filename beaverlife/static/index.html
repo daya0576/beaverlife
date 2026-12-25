@@ -58,6 +58,11 @@
 
       <h2 class="sec-title">Statistics</h2>
       <div class="metric-grid" id="metrics-grid"></div>
+      <div class="panel" id="breakdown">
+        <div class="breakdown-head"><h2>Records by type</h2><span>Select a count to inspect samples</span></div>
+        <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
+      </div>
+
       <section class="panel activity" aria-labelledby="activity-title" aria-busy="true">
         <div class="activity-head">
           <h2 id="activity-title">Activity</h2>
@@ -88,11 +93,6 @@
         </header>
         <div id="sample-body" aria-live="polite"></div>
       </section>
-
-      <div class="panel" id="breakdown">
-        <div class="breakdown-head"><h2>Records by type</h2><span>Select a count to inspect samples</span></div>
-        <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
-      </div>
     </section>
 
     <section id="tab-pipelines">

@@ -152,9 +152,9 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
   .kv{grid-template-columns:1fr;row-gap:3px}
 }
 
-.activity{margin-top:12px;--empty:#eef0f3;--a1:#c2e6d6;--a2:#80cfb0;--a3:#39a67e;--a4:#167956;--a5:#095239}
+.activity{--empty:#f1f1f1;--a1:#d0d0d0;--a2:#a5a5a5;--a3:#777;--a4:#484848;--a5:#141414}
 @media(prefers-color-scheme:dark){
-  .activity{--empty:#272b32;--a1:#154638;--a2:#1a6950;--a3:#29946e;--a4:#53bf93;--a5:#96e1bb}
+  .activity{--empty:#292929;--a1:#505050;--a2:#777;--a3:#a2a2a2;--a4:#cacaca;--a5:#f2f2f2}
 }
 .activity-head,.activity-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .activity-head h2{font-size:14px;font-weight:600;margin:0}
@@ -168,7 +168,7 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
 .activity-scroll{overflow-x:auto;margin:16px 0 12px;padding:2px;scrollbar-width:thin}
 .calendar{display:grid;min-width:610px;grid-template-columns:30px repeat(var(--weeks),minmax(0,1fr));grid-template-rows:18px repeat(7,auto);gap:3px;color:var(--muted);font-size:11px;line-height:1}
 .calendar span{align-self:center}
-.day,.activity-key i{display:block;border-radius:2.5px;aspect-ratio:1}
+.day,.activity-key i{display:block;border-radius:1px;aspect-ratio:1}
 .day,.activity-key i:first-of-type{background:var(--empty)}
 .day{width:100%;border:0;padding:0;cursor:crosshair}
 .day:hover,.day:focus-visible{outline:1px solid var(--fg);outline-offset:1px}
@@ -203,7 +203,7 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
 .activity[aria-busy=true] .calendar{display:none}
 .activity[aria-busy=true] .activity-scroll::before{content:"Loading activity…"}
 .day[aria-pressed=true]{outline:2px solid var(--fg);outline-offset:1px}
-#breakdown{padding:14px 20px 8px}
+#breakdown{margin-top:12px;padding:14px 20px 8px}
 .breakdown-head,.sample-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .breakdown-head{justify-content:space-between;color:var(--muted);font-size:12px}
 .breakdown-head h2,.sample-head h2{font-size:14px;color:var(--fg);margin:0;font-weight:600}
