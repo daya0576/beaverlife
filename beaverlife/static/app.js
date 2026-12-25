@@ -151,21 +151,21 @@ function importSummary(pipe, source) {
 }
 
 const runLabels = {
-  success: ["✓", "Succeeded"],
-  failed: ["×", "Failed"],
-  running: ["…", "Running"],
-  unfinished: ["?", "No result"],
-  none: ["–", "No run"]
+  success: "Succeeded",
+  failed: "Failed",
+  running: "Running",
+  unfinished: "No result",
+  none: "No run"
 };
 
 function renderLiveDays(pipe) {
   if (pipe.past || !pipe.live_days?.length) return "";
   const days = pipe.live_days.map(day => {
-    const [mark, label] = runLabels[day.status] || runLabels.none;
+    const label = runLabels[day.status] || runLabels.none;
     const when = day.date + (day.time ? " " + day.time : "");
     const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + " new records" : "";
     const detail = esc(when + " · " + label + delta);
-    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}">${mark}</span>`;
+    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}"></span>`;
   }).join("");
   return `<span class="live-days">${days}</span>`;
 }

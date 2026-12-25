@@ -161,11 +161,14 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #add-source[open] summary::before{content:"−"}
 .src-icon{width:32px;height:32px;border-radius:8px;background:var(--code-bg);border:1px solid var(--border);display:grid;place-items:center;flex-shrink:0;color:var(--fg)}
 .src-icon.wechat{color:#1aad19;background:rgba(26,173,25,.08);border-color:rgba(26,173,25,.22)}
-.live-days{display:flex;gap:6px;color:var(--muted)}
-.sync-day{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--code-bg);font:600 13px/1 system-ui}
-.sync-day.success{color:var(--ok);background:color-mix(in srgb,var(--ok) 11%,var(--surface))}
-.sync-day.failed{color:var(--err);background:color-mix(in srgb,var(--err) 11%,var(--surface))}
-.sync-day.running{color:var(--fg);background:var(--active-bg)}
+.live-days{display:flex;color:var(--dim)}
+.sync-day{display:grid;place-items:center;width:14px;height:22px}
+.sync-day::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.sync-day.none::before{opacity:.45}
+.sync-day.success{color:var(--ok)}
+.sync-day.failed{color:var(--err)}
+.sync-day.running{color:#438be0}
+.sync-day.unfinished{color:#c88a24}
 .sync-error{color:var(--err)}
 .platform-tag{display:inline-block;margin:0;border-radius:5px;padding:2px 8px;font-size:12px;font-weight:500;color:var(--muted);background:var(--active-bg)}
 
