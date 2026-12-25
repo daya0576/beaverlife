@@ -152,9 +152,9 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
   .kv{grid-template-columns:1fr;row-gap:3px}
 }
 
-.activity{--empty:#f1f1f1;--a1:#d0d0d0;--a2:#a5a5a5;--a3:#777;--a4:#484848;--a5:#141414}
+.activity{--empty:#eff1f2;--a1:#d7e6e2;--a2:#b4cfc9;--a3:#90b6b0;--a4:#699a96;--a5:#477b79}
 @media(prefers-color-scheme:dark){
-  .activity{--empty:#292929;--a1:#505050;--a2:#777;--a3:#a2a2a2;--a4:#cacaca;--a5:#f2f2f2}
+  .activity{--empty:#272b31;--a1:#304644;--a2:#415f5c;--a3:#567c78;--a4:#739c96;--a5:#9dbdb4}
 }
 .activity-head,.activity-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .activity-head h2{font-size:14px;font-weight:600;margin:0}
