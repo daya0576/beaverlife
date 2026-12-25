@@ -80,7 +80,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn('data-tab="statistics"', html)
                 self.assertIn('id="stats-date"', html)
                 self.assertIn('id="calendar"', html)
-                self.assertIn('id="history-summary"', html)
+                self.assertIn('id="day-summary"', html)
                 self.assertNotIn('id="stats-period"', html)
                 for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "flow.js", "style.css"):
                     with urlopen(f"{base}/static/{asset}") as resp:

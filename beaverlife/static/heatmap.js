@@ -14,8 +14,6 @@ export function activityCalendar(icons, getJson) {
   const metrics = document.getElementById("stats-grid");
   const connections = document.getElementById("day-summary");
   const dayTitle = document.getElementById("day-title");
-  const history = document.getElementById("history-summary");
-  const heading = document.getElementById("history-title");
   const source = document.getElementById("activity-source");
   const grid = document.getElementById("calendar");
   const year = document.getElementById("activity-year");
@@ -36,8 +34,7 @@ export function activityCalendar(icons, getJson) {
     filter = "All";
     request++;
     dayTitle.textContent = "Connections";
-    for (const node of [grid, connections, history, metrics, summary]) node.replaceChildren();
-    heading.textContent = "On this day";
+    for (const node of [grid, connections, metrics, summary]) node.replaceChildren();
   }
 
   function update(next, { sources, pipelines }) {
@@ -71,19 +68,12 @@ export function activityCalendar(icons, getJson) {
     dateInput.value = date;
     today.disabled = date === stats.today;
     data = Object.fromEntries(types.map(type => [type, {}]));
-    const byDate = new Map();
-    const columns = new Set();
     for (const [id, series] of Object.entries(stats.daily)) {
       if (source.value && source.value !== id) continue;
       for (const type of types) {
         for (const [day, count] of Object.entries(series[type] || {})) {
           if (day > stats.today) continue;
           data[type][day] = (data[type][day] || 0) + count;
-          if (day.slice(5) !== date.slice(5)) continue;
-          if (!byDate.has(day)) byDate.set(day, new Map());
-          const row = byDate.get(day);
-          row.set(id, (row.get(id) || 0) + count);
-          columns.add(id);
         }
       }
     }
@@ -103,7 +93,6 @@ export function activityCalendar(icons, getJson) {
     drawCalendar();
     revealDate();
     drawConnections(date, reveal);
-    drawHistory(date, byDate, [...columns].sort());
   }
 
   async function drawConnections(date, reveal) {
@@ -142,28 +131,6 @@ export function activityCalendar(icons, getJson) {
         connections.parentElement.scrollIntoView({ block: "nearest" });
       }
     }
-  }
-
-  function drawHistory(date, byDate, ids) {
-    const label = new Date(date).toLocaleDateString("en-US", {month: "long", day: "numeric", timeZone: "UTC"});
-    heading.textContent = "On this day · " + label;
-    if (!byDate.size) {
-      history.textContent = "No activity on this date in any year.";
-      return;
-    }
-    const rows = [...byDate.keys()].sort().reverse().map(day => {
-      const counts = byDate.get(day);
-      const total = [...counts.values()].reduce((a, b) => a + b, 0);
-      return `<tr${date === day ? ' aria-current="date"' : ""}>
-        <th scope="row"><button type="button" data-date="${day}" aria-label="Select ${day}">${day.slice(0, 4)}</button></th>
-        ${ids.map(id => `<td>${countHtml(counts.get(id))}</td>`).join("")}
-        ${ids.length > 1 ? `<td>${countHtml(total)}</td>` : ""}
-      </tr>`;
-    });
-    history.innerHTML = `<table aria-labelledby="history-title"><thead><tr><th scope="col">Year</th>
-      ${ids.map(id => `<th scope="col">${esc(names.get(id))}</th>`).join("")}
-      ${ids.length > 1 ? '<th scope="col">Total</th>' : ""}
-      </tr></thead><tbody>${rows.join("")}</tbody></table>`;
   }
 
   function drawCalendar() {
@@ -237,7 +204,7 @@ export function activityCalendar(icons, getJson) {
     filter = btn.value;
     drawCalendar();
   }));
-  for (const root of [grid, history]) root.addEventListener("click", event => {
+  grid.addEventListener("click", event => {
     const day = event.target.dataset.date;
     if (day) select(day, true);
   });

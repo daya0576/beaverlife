@@ -254,14 +254,13 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #stats-grid .metric-k{display:flex}
 #stats-grid small{color:var(--muted);font-size:13px;font-weight:400}
 .day[aria-pressed=true]{outline:2px solid var(--fg);outline-offset:1px}
-.on-this-day h2{font-size:14px;font-weight:600;margin:0}
-#history-summary,#day-summary{overflow:auto;margin-top:10px;color:var(--muted);font-size:13px}
-:is(#history-summary,#day-summary) table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-:is(#history-summary,#day-summary) :is(th,td){font-weight:400;padding:7px 10px}
-:is(#history-summary,#day-summary) th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;padding-left:0}
-:is(#history-summary,#day-summary) tr > :last-child{padding-right:0}
-:is(#history-summary,#day-summary) tbody tr{color:var(--fg);border-top:1px solid var(--border-soft)}
-#day-summary th:first-child{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.daily-connections h2{font-size:14px;font-weight:600;margin:0}
+#day-summary{overflow:auto;margin-top:10px;color:var(--muted);font-size:13px}
+#day-summary table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#day-summary :is(th,td){font-weight:400;padding:7px 10px}
+#day-summary th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;padding-left:0;white-space:normal;overflow-wrap:anywhere}
+#day-summary tr > :last-child{padding-right:0}
+#day-summary tbody tr{color:var(--fg);border-top:1px solid var(--border-soft)}
 #day-summary .platform-tag{margin-left:6px}
 #day-summary svg{display:none}
 @media(max-width:600px){
@@ -272,9 +271,6 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   #day-summary svg{display:inline;vertical-align:middle}
   #day-summary .platform-tag{margin-left:0;display:block;width:fit-content}
 }
-#history-summary tr[aria-current] th{font-weight:600;color:var(--ok)}
-#history-summary button{font:inherit;border:0;color:inherit;cursor:pointer;background:none;padding:0}
-#history-summary button:hover{text-decoration:underline}
 #tab-statistics[aria-busy=true] :is(.stats-filters,.activity-filters,.activity-key){visibility:hidden}
 .activity-head h2{font-size:14px;font-weight:600;margin:0}
 .activity-filters,.activity-types,.activity-key{display:flex;align-items:center;gap:4px}
@@ -305,7 +301,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .statistics-head{margin-bottom:14px}
   .stats-filters{width:100%}
   #activity-source{flex:1;max-width:none}
-  .on-this-day{padding:14px}
+  .daily-connections{padding:14px}
   .activity{padding:14px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 6px}
   .activity-head,.activity-filters{display:contents}
   .activity-types{grid-row:2;grid-column:1/-1}
