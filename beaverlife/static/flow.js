@@ -40,7 +40,7 @@ function inputsFor(src, connections) {
   return [...inputs, ...unlinked.values()];
 }
 
-function buildGraph(sources, totals, connections, { renderSourceIcon, icons }) {
+function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inline }) {
   const columns = [new Map(), new Map(), new Map()];
   const [raw, records] = columns;
   const views = new Map();
@@ -50,13 +50,13 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons }) {
     for (const feed of inputs) {
       const { id, platform } = feed;
       const name = feed.name || src.title || src.source;
-      const title = platform ? `${name} · ${platform}` : name;
+      const title = platform && !inline ? `${name} · ${platform}` : name;
       const size = feed.bytes ? ` · ${fmtBytes(feed.bytes)}` : "";
       const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
       const latest = feed.latest ? ` · Last imported ${esc(feed.latest.slice(0, 10))}` : "";
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [],
-        note: count + size, detail: count + size + latest, count,
+        note: count + size, detail: count + size + latest,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -97,7 +97,7 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons }) {
     depth.set(id, column);
     columns[column] ??= new Map();
     columns[column].set(id, {
-      column, title: viewName(id), icon: id === "View:search" ? searchIcon : icons.Document,
+      title: viewName(id), icon: id === "View:search" ? searchIcon : icons.Document,
       note: id === "View:search" ? "Full-text index" : "Derived view",
       inputs: [...inputs], detail: `Version ${esc(view.version)}`
     });
@@ -179,44 +179,18 @@ export function dataFlow(root, options) {
     if (graph && e.key === "Escape") select(null);
   });
 
-  function summary(pipe) {
-    const id = rawId(pipe);
-    const raw = nodes.get(id);
-    if (!raw) return "";
-    const records = raw.outputs.map(key => {
-      const type = key.slice(3);
-      const count = raw.counts[type];
-      const label = count === 1 ? type : nodes.get(key).title;
-      return `<span>${countHtml(count)} ${esc(label)}</span>`;
-    });
-    const stages = [raw.count, records.join("") || "0 records"];
-    // Nodes are in dependency order; only include views reachable from this input.
-    const path = new Set(raw.outputs);
-    const views = new Map();
-    for (const [key, node] of nodes) {
-      if (!key.startsWith("View:") || !node.inputs.some(input => path.has(input))) continue;
-      path.add(key);
-      if (!views.has(node.column)) views.set(node.column, []);
-      views.get(node.column).push(esc(node.title));
-    }
-    for (const names of views.values()) stages.push(names.join(", "));
-    return `<button type="button" class="connection-flow" data-jump="flow" data-path="${esc(id)}">
-      <strong>Data Flow</strong>
-      ${stages.map(stage => `<span class="flow-stage">${stage}</span>`).join('<span class="flow-separator" aria-hidden="true">→</span>')}
-      <span aria-hidden="true" class="flow-open">↗</span>
-    </button>`;
-  }
-
   function update(sources, totals, connections) {
+    // Switching a source filter must clear any highlight from the previous selection.
+    if (options.inline) selected = null;
     const columns = buildGraph(sources, totals, connections, options);
-    const focused = document.activeElement?.dataset.node;
+    const focused = root.contains(document.activeElement) && document.activeElement.dataset.node;
     observer.disconnect();
     nodes = new Map(columns.flatMap(column => [...column]));
     links = [];
     if (!nodes.size) {
       selected = null;
       graph = null;
-      root.innerHTML = '<div class="panel">No completed imports yet. <button class="text-btn" data-jump="connections">View connections →</button></div>';
+      root.innerHTML = options.inline ? "" : '<div class="panel">No completed imports yet. <button class="text-btn" data-jump="connections">View connections →</button></div>';
       return;
     }
     const lanes = columns.map((column, i) => `
@@ -253,11 +227,5 @@ export function dataFlow(root, options) {
     select(nodes.has(selected) ? selected : null);
     nodes.get(focused)?.button.focus({ preventScroll: true });
   }
-  function open(id) {
-    if (!nodes.has(id)) return;
-    select(id);
-    nodes.get(id).button.focus({ preventScroll: true });
-    root.scrollIntoView({ block: "nearest" });
-  }
-  return { update, summary, open };
+  return { update, disconnect: () => observer.disconnect() };
 }

@@ -63,7 +63,6 @@ document.getElementById("app-main").addEventListener("click", e => {
   const jumpBtn = e.target.closest("[data-jump]");
   if (jumpBtn) {
     setTab(jumpBtn.dataset.jump);
-    if (jumpBtn.dataset.path) flow.open(jumpBtn.dataset.path);
     return;
   }
   const button = e.target.closest("[data-prompt]");
@@ -170,7 +169,16 @@ function renderLiveDays(pipe) {
   return `<span class="live-days">${days}</span>`;
 }
 
-function renderImportDetails(pipe, steps) {
+function continueButton(pipe) {
+  if (pipe.past) return "";
+  return `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}"
+      aria-label="Copy prompt to continue ${esc(pipe.title || pipe.source)}">
+    <span>Copy to continue</span><span class="tile-feedback">Copied</span>
+  </button>`;
+}
+
+function renderImportDetails(pipe, showAction) {
+  const steps = pipe.steps || [];
   const next = pipe.next_step;
   const items = steps.map((step, i) => {
     const status = step.status || "pending";
@@ -183,72 +191,131 @@ function renderImportDetails(pipe, steps) {
       </li>`;
   }).join("");
   return `
-    <div class="import-details">
-      <ol class="sm-steps" aria-label="Import progress">${items}</ol>
-      ${flow.summary(pipe)}
-      ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}
-    </div>`;
+    <header class="connection-heading">
+      <h3>Import progress</h3>
+      ${showAction ? continueButton(pipe) : ""}
+    </header>
+    <ol class="sm-steps" aria-label="Import progress">${items}</ol>
+    ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}`;
 }
 
 const addLabels = { rss: "Add feed", "apple-mail": "Add account" };
 
-function platformTag(pipe) {
-  return pipe.platform ? `<span class="platform-tag">${esc(pipe.platform)}</span>` : "";
-}
-
-function renderConnections(rows, sources, expanded) {
-  const groups = new Map();
-  for (const row of rows) {
-    const key = addLabels[row.source] ? row.source : row;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
-  }
-  return Array.from(groups.values(), pipes => {
-    const first = pipes[0];
-    const source = sources.get(first.source);
-    const add = addLabels[first.source];
-    const cards = pipes.map(pipe => renderPipelineCard(pipe, source, expanded, !!add)).join("");
-    if (!add) return `<div class="source-row">${cards}</div>`;
-    return `
-      <section class="source-row source-group">
-        <header>
-          ${renderSourceIcon(first)}
-          <h2 class="src-title"><strong>${esc(source.title)}</strong>${platformTag(first)}</h2>
-          <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(source))}"
-                  aria-label="Copy prompt: ${add} to ${esc(source.title)}">
-            <span>+ ${add}</span><span class="tile-feedback">Copied</span>
-          </button>
-        </header>
-        ${cards}
-      </section>`;
-  }).join("");
-}
-
-function renderPipelineCard(pipe, source, expanded, grouped) {
-  const steps = pipe.steps || [];
+function connectionStats(pipe, source) {
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
   const state = pipe.category === "failed" ? '<span class="sync-error">Failed</span>'
     : pipe.category === "running" ? "Running"
-    : pipe.category === "idle" && steps.at(-1)?.status === "waiting" ? "Awaiting processing" : "";
-  const summary = [progress, state].filter(Boolean).join(" · ");
-  const key = pipe.pipeline_id + ":" + (pipe.platform || "");
-  const open = expanded.get(key);
-  const title = esc(pipe.title || pipe.source);
-  return `
-      <details data-pipeline="${esc(key)}" ${open ? "open" : ""}>
-        <summary>
-          ${grouped ? "" : renderSourceIcon(pipe)}
-          <span class="src-meta">
-            <span class="src-title"><strong>${title}</strong>${grouped ? "" : platformTag(pipe)}</span>
-            ${summary ? `<span class="src-stats">${summary}</span>` : ""}
-          </span>
+    : pipe.category === "idle" && pipe.steps?.at(-1)?.status === "waiting" ? "Awaiting processing" : "";
+  return [progress, state].filter(Boolean).join(" · ");
+}
+
+function renderInputs(pipes, source) {
+  const multiple = pipes.length > 1;
+  const add = addLabels[source.source];
+  return `<section class="connection-inputs">
+    <header class="connection-heading">
+      <h3>Sources</h3>
+      ${multiple ? '<button class="all-inputs" type="button" data-filter="">All</button>' : ""}
+      <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(source))}"
+              aria-label="Copy prompt: ${add} to ${esc(source.title)}">
+        <span>+ ${add}</span><span class="tile-feedback">Copied</span>
+      </button>
+    </header>
+    <div class="input-list">${pipes.map(pipe => {
+      const label = esc(pipe.title || source.title);
+      if (!multiple) return `<div class="input-name">${label}</div>`;
+      return `<div class="input-row">
+        <button type="button" class="input-filter" data-filter="${esc(pipe.pipeline_id)}">
+          <span class="input-name">${label}</span>
+          <span class="src-stats">${connectionStats(pipe, source)}</span>
           ${renderLiveDays(pipe)}
-        </summary>
-        ${renderImportDetails(pipe, steps)}
-        ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
-          <span>Copy to continue</span><span class="tile-feedback">Copied</span>
-        </button>`}
-      </details>`;
+        </button>
+        ${continueButton(pipe)}
+      </div>`;
+    }).join("")}</div>
+  </section>`;
+}
+
+function renderConnection(pipes, source, key, open) {
+  const first = pipes[0];
+  const grouped = !!addLabels[first.source];
+  const title = grouped ? source.title : first.title || first.source;
+  const platform = first.platform ? `<span class="platform-tag">${esc(first.platform)}</span>` : "";
+  const multiple = pipes.length > 1;
+  const stats = multiple
+    ? [countHtml(pipes.length) + " sources", importSummary(source, source),
+       pipes.some(p => p.category === "failed") ? '<span class="sync-error">Failed</span>' : ""].filter(Boolean).join(" · ")
+    : connectionStats(first, source);
+  return `<div class="source-row">
+    <details data-pipeline="${esc(key)}" ${open ? "open" : ""}>
+      <summary>
+        ${renderSourceIcon(first)}
+        <span class="src-meta">
+          <span class="src-title"><strong>${esc(title)}</strong>${platform}</span>
+          ${stats ? `<span class="src-stats">${stats}</span>` : ""}
+        </span>
+        ${multiple ? "" : renderLiveDays(first)}
+      </summary>
+      <div class="connection-body">
+        ${grouped ? renderInputs(pipes, source) : ""}
+        <section class="connection-flow" hidden>
+          <header class="connection-heading"><h3>Data Flow</h3></header>
+          <div class="inline-graph"></div>
+        </section>
+        <section class="import-details" hidden></section>
+      </div>
+    </details>
+  </div>`;
+}
+
+const inlineFlows = [];
+function renderConnections(rows, sources) {
+  const connected = document.getElementById("connected-sources");
+  const previous = new Map(Array.from(connected.querySelectorAll("details"), el => [el.dataset.pipeline, el]));
+  for (const chart of inlineFlows) chart.disconnect();
+  inlineFlows.length = 0;
+  const groups = new Map();
+  for (const row of rows) {
+    const key = addLabels[row.source] ? row.source : row.pipeline_id + ":" + (row.platform || "");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  document.getElementById("nav-src-count").innerHTML = countHtml(groups.size);
+  connected.innerHTML = Array.from(groups, ([key, pipes]) =>
+    renderConnection(pipes, sources.get(pipes[0].source), key, previous.get(key)?.open)
+  ).join("");
+
+  for (const card of connected.querySelectorAll("details")) {
+    const key = card.dataset.pipeline;
+    const pipes = groups.get(key);
+    const source = sources.get(pipes[0].source);
+    const progress = card.querySelector(".import-details");
+    const diagram = card.querySelector(".connection-flow");
+    const chart = dataFlow(card.querySelector(".inline-graph"), { ...graphOptions, inline: true });
+    inlineFlows.push(chart);
+
+    function filter(id) {
+      const selected = pipes.find(p => p.pipeline_id === id);
+      const visible = selected ? [selected] : pipes;
+      card.dataset.filterId = selected?.pipeline_id || "";
+      for (const button of card.querySelectorAll("[data-filter]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.filter === card.dataset.filterId));
+      }
+      const single = visible.length === 1 ? visible[0] : null;
+      progress.hidden = !single;
+      progress.innerHTML = single ? renderImportDetails(single, pipes.length === 1) : "";
+      const imported = visible.filter(p => p.flow);
+      diagram.hidden = !imported.length;
+      // Never fall back to other platforms' archives for a filtered chart.
+      const totals = single?.flow?.l1_by_type || source.l1_by_type;
+      chart.update([{ ...source, archives: [], l1_by_type: totals }], totals, imported);
+    }
+    card.querySelector(".connection-inputs")?.addEventListener("click", event => {
+      const button = event.target.closest("[data-filter]");
+      if (button) filter(button.dataset.filter);
+    });
+    filter(previous.get(key)?.dataset.filterId);
+  }
 }
 
 function copyText(text) {
@@ -318,22 +385,17 @@ function render(snap) {
     );
   }).join("");
 
-  const connected = document.getElementById("connected-sources");
-  const expanded = new Map(Array.from(connected.querySelectorAll("details"), el => [el.dataset.pipeline, el.open]));
   const sources = new Map(list.map(src => [src.source, src]));
   const rows = pipelines.flatMap(pipe =>
     pipe.connections?.map(connection => ({ ...pipe, ...connection })) ?? [pipe]
   );
   flow.update(list, byType, rows);
-  document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
-  connected.innerHTML = renderConnections(rows, sources, expanded);
-
+  renderConnections(rows, sources);
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }
 
-const flow = dataFlow(document.getElementById("flow"), {
-  renderSourceIcon, icons: PRIMITIVE_ICONS
-});
+const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
+const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const samples = samplePanel();
 const statsGrid = document.getElementById("stats-grid");
 function renderStats(totals) {
