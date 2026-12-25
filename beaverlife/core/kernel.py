@@ -189,6 +189,10 @@ class Kernel:
             raise ValidationError(
                 f"SourceExtension {ext.name!r} output must be 'L0:{src}', got {ext.output!r}"
             )
+        if ext.group not in VALID_PRIMITIVE_TYPES:
+            raise ValidationError(
+                f"SourceExtension {ext.name!r} group must be one of {VALID_PRIMITIVE_TYPES}, got {ext.group!r}"
+            )
         if src in self._sources:
             raise ValidationError(f"Source {src!r} already registered by {self._sources[src].name!r}")
         self._sources[src] = ext
@@ -411,6 +415,7 @@ class Kernel:
                     "title": ext.title or source,
                     "description": ext.description,
                     "icon": ext.icon or source,
+                    "group": ext.group,
                     "state": st["state"],
                     "category": st["category"],
                     "progress": st["progress"],
@@ -419,6 +424,7 @@ class Kernel:
                     "l0_count": self.store.count_l0(source),
                     "l0_bytes": self.store.sum_l0_bytes(source),
                     "l1_count": self.store.count_l1(source),
+                    "l1_by_type": self.store.count_l1_by_type(source),
                     "pipeline": pipeline,
                 }
             )

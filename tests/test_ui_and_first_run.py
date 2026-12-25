@@ -74,6 +74,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(api_first["app_name"], "Life Tracker")
                 self.assertIn("github.com/daya0576/beaverlife", api_first["repo_url"])
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
+                self.assertEqual(api_first["sources"][0]["group"], "Message")
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:

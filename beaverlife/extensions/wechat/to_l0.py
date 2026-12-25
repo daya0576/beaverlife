@@ -402,6 +402,7 @@ class WechatToL0(SourceExtension):
     title = "WeChat"
     description = "Chats, contacts, and media from an unencrypted macOS iPhone backup or JSON archive."
     icon = "wechat"
+    group = "Message"
     initial_state = "await_iphone_backup"
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:

@@ -283,6 +283,7 @@ class SourceExtension(BaseExtension):
     title: str = ""
     description: str = ""
     icon: str = ""
+    group: PrimitiveType = "Message"
     initial_state: str = "idle"
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:

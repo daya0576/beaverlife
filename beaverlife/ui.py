@@ -93,6 +93,7 @@ def build_snapshot(
                     "title": ext.title or source_name,
                     "description": ext.description,
                     "icon": ext.icon or source_name,
+                    "group": ext.group,
                     "state": ext.initial_state,
                     "category": view.category,
                     "progress": view.progress,
@@ -101,6 +102,7 @@ def build_snapshot(
                     "l0_count": 0,
                     "l0_bytes": 0,
                     "l1_count": 0,
+                    "l1_by_type": {},
                     "pipeline": pipeline,
                 }
             )
@@ -350,11 +352,20 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .type-table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
 .type-table tr + tr td{border-top:1px solid var(--border-soft)}
 .type-table td{padding:10px 0}
-.type-name{font-weight:500;width:130px}
+.type-name{font-weight:500;width:140px}
+.prim-label{display:inline-flex;align-items:center;gap:8px}
+.prim-label svg{color:var(--muted);flex-shrink:0}
 .type-bar-cell{padding:10px 16px !important}
 .bar-track{height:5px;background:var(--code-bg);border-radius:3px;overflow:hidden}
 .bar-fill{height:100%;background:var(--fg);border-radius:3px;opacity:.72}
 .type-num{text-align:right;width:90px;color:var(--muted)}
+
+.src-group + .src-group{margin-top:26px}
+.group-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:0 2px}
+.group-title{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.group-title svg{flex-shrink:0;opacity:.9}
+.group-count{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.group-empty{border:1px dashed var(--border);border-radius:8px;padding:11px 16px;font-size:13px;color:var(--dim)}
 
 .src-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
 .src-ident{display:flex;align-items:flex-start;gap:13px;min-width:0}
@@ -442,6 +453,12 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
+const PRIMITIVE_ICONS = {
+  Message: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  Document: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>',
+  Media: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  Entity: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+};
 
 const SOURCE_ICONS = {
   wechat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 4C5.22 4 2 6.69 2 10c0 1.89 1.05 3.57 2.7 4.67l-.68 2.05a.35.35 0 0 0 .5.42l2.36-1.36c.74.19 1.52.29 2.32.29.31 0 .62-.02.92-.05A5.46 5.46 0 0 1 9.8 14.2c0-3.22 3.13-5.82 7-5.82.19 0 .38.01.57.02C16.59 5.86 13.23 4 9.2 4Zm-2.4 3.9a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/><path d="M16.8 9.6c-3.31 0-6 2.24-6 5s2.69 5 6 5c.66 0 1.3-.09 1.9-.25l1.94 1.12a.3.3 0 0 0 .43-.35l-.56-1.69C21.89 17.51 22.8 16.12 22.8 14.6c0-2.76-2.69-5-6-5Zm-2 2.95a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>',
@@ -580,7 +597,7 @@ function render(snap) {
     const pct = totalL1 > 0 ? Math.max(val > 0 ? 2 : 0, Math.round((val / totalL1) * 100)) : 0;
     return (
       "<tr>" +
-        '<td class="type-name">' + esc(t) + "</td>" +
+        '<td class="type-name"><span class="prim-label">' + (PRIMITIVE_ICONS[t] || "") + "<span>" + esc(t) + "</span></span></td>" +
         '<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></td>' +
         '<td class="type-num">' + fmtNum(val) + "</td>" +
       "</tr>"
@@ -591,29 +608,49 @@ function render(snap) {
     ? "Copy a prompt into your local AI agent to guide ingestion."
     : "First run: copy a prompt below into your local AI agent to pick a storage directory and start importing.";
 
+  let promptIdx = 0;
   const sourcesRoot = document.getElementById("sources-list");
-  sourcesRoot.innerHTML = list.map((src, idx) => {
-    const st = describeStatus(snap, src);
-    const prompt = buildPrompt(snap, src);
-    return (
-      '<div class="panel">' +
-        '<div class="src-head">' +
-          '<div class="src-ident">' +
-            renderSourceIcon(src) +
-            '<div class="src-meta">' +
-              '<div class="src-title-wrap">' +
-                '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
-                '<code class="src-slug">' + esc(src.source) + "</code>" +
+  sourcesRoot.innerHTML = PRIMITIVES.map(prim => {
+    const groupItems = list.filter(s => (s.group || "Message") === prim);
+    const primRecords = Number(byType[prim] || 0);
+    const countLabel = groupItems.length + (groupItems.length === 1 ? " source" : " sources") +
+      (snap.initialized && primRecords > 0 ? " · " + fmtNum(primRecords) + " records" : "");
+    const bodyHtml = groupItems.length
+      ? groupItems.map(src => {
+          const idx = promptIdx++;
+          const st = describeStatus(snap, src);
+          const prompt = buildPrompt(snap, src);
+          return (
+            '<div class="panel">' +
+              '<div class="src-head">' +
+                '<div class="src-ident">' +
+                  renderSourceIcon(src) +
+                  '<div class="src-meta">' +
+                    '<div class="src-title-wrap">' +
+                      '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
+                      '<code class="src-slug">' + esc(src.source) + "</code>" +
+                    "</div>" +
+                    (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
+                  "</div>" +
+                "</div>" +
+                '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
               "</div>" +
-              (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
-            "</div>" +
-          "</div>" +
-          '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
+              '<div class="prompt-row">' +
+                '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
+                '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
+              "</div>" +
+            "</div>"
+          );
+        }).join("")
+      : '<div class="group-empty">No ' + esc(prim.toLowerCase()) + " sources registered yet.</div>";
+
+    return (
+      '<div class="src-group">' +
+        '<div class="group-head">' +
+          '<span class="group-title">' + (PRIMITIVE_ICONS[prim] || "") + "<span>" + esc(prim) + "</span></span>" +
+          '<span class="group-count">' + esc(countLabel) + "</span>" +
         "</div>" +
-        '<div class="prompt-row">' +
-          '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
-          '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +
-        "</div>" +
+        bodyHtml +
       "</div>"
     );
   }).join("");
