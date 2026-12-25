@@ -12,6 +12,9 @@ const PRIMITIVE_ICONS = {
 };
 
 const SOURCE_ICONS = {
+  "apple-mail": '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>',
+  imessage: '<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3c5.8 0 10.5 3.8 10.5 8.5S17.8 20 12 20a13 13 0 0 1-3.4-.45L3.5 21l1.1-3.5a7.8 7.8 0 0 1-3.1-6C1.5 6.8 6.2 3 12 3Z"/></svg>',
+  rss: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="19" r="1"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg>',
   wechat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 4C5.22 4 2 6.69 2 10c0 1.89 1.05 3.57 2.7 4.67l-.68 2.05a.35.35 0 0 0 .5.42l2.36-1.36c.74.19 1.52.29 2.32.29.31 0 .62-.02.92-.05A5.46 5.46 0 0 1 9.8 14.2c0-3.22 3.13-5.82 7-5.82.19 0 .38.01.57.02C16.59 5.86 13.23 4 9.2 4Zm-2.4 3.9a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/><path d="M16.8 9.6c-3.31 0-6 2.24-6 5s2.69 5 6 5c.66 0 1.3-.09 1.9-.25l1.94 1.12a.3.3 0 0 0 .43-.35l-.56-1.69C21.89 17.51 22.8 16.12 22.8 14.6c0-2.76-2.69-5-6-5Zm-2 2.95a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>',
   photo: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
   document: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>',
@@ -70,6 +73,11 @@ document.getElementById("app-main").addEventListener("click", e => {
 });
 
 const SOURCE_PLATFORMS = {
+  "apple-mail": [{ platform: "macOS", steps: ["ready", "capture"] }],
+  imessage: [{ platform: "macOS", steps: ["ready", "capture"] }],
+  rss: [{ platform: "Web", steps: ["ready", "capture"], setup: {
+    label: "changchen.me", prompt: "Use the default changchen.me feed."
+  } }],
   wechat: [
     {
       platform: "macOS",
@@ -150,7 +158,10 @@ function platformFor(pipe) {
 function connectionRows(pipe) {
   const current = platformFor(pipe);
   const options = SOURCE_PLATFORMS[pipe.source];
-  if (!current || options.length < 2 || !pipe.archives) return [pipe];
+  if (!current || options.length < 2 || !pipe.archives) {
+    const processed = Object.values(pipe.archives || {}).reduce((n, a) => n + a.processed, 0);
+    return [{ ...pipe, processed }];
+  }
 
   const groups = new Map();
   for (const [kind, stats] of Object.entries(pipe.archives)) {
@@ -158,19 +169,20 @@ function connectionRows(pipe) {
     const option = options.find(item => item.platform === platform)
       || options.find(item => item.steps.includes("await_import"));
     if (!option) continue;
-    const group = groups.get(option) || { count: 0, bytes: 0 };
+    const group = groups.get(option) || { count: 0, bytes: 0, processed: 0 };
+    group.processed += stats.processed;
     group.count += stats.count;
     group.bytes += stats.bytes;
     groups.set(option, group);
   }
-  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0 });
+  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0, processed: 0 });
 
   return Array.from(groups, ([option, stats]) => {
     const past = option !== current;
     const steps = pipe.steps.filter(step => option.steps.includes(step.id));
     return {
       ...pipe, option, past,
-      l0_count: stats.count, l0_bytes: stats.bytes,
+      l0_count: stats.count, l0_bytes: stats.bytes, processed: stats.processed,
       steps: past ? steps.map(step => ({ ...step, status: "done" })) : steps,
       category: past ? "idle" : pipe.category,
       state: past ? (option.platform === "macOS" ? "live_done" : "done") : pipe.state
@@ -178,14 +190,35 @@ function connectionRows(pipe) {
   });
 }
 
-function renderPipelineStatus(pipe) {
-  const option = pipe.option || platformFor(pipe);
-  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
-  let status = "";
-  if (pipe.category === "failed") status = '<span class="err">Failed</span>';
-  else if (pipe.category === "idle") status = `<span class="ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
-  else if (!tag) status = esc(currentStep(pipe)?.label || "In progress");
-  return `<span class="status">${status}${tag}</span>`;
+function importSteps(pipe) {
+  const steps = [...(pipe.steps || [])];
+  const stages = pipe.pipeline || [];
+  if (!stages.some(stage => stage.output === "L1")) return steps;
+
+  // Source steps end at capture. Normalization commits separately, even on retry.
+  const failure = pipe.category === "failed" && !pipe.past
+    ? stages.find(stage => stage.name === pipe.error_stage)?.output : null;
+  const downstreamFailure = failure === "L1" || failure?.startsWith("View:");
+  const last = steps.at(-1);
+  const capture = ["await_import", "capture"].includes(last?.id) ? steps.pop() : null;
+  if (downstreamFailure && !capture && last?.status === "failed") {
+    steps[steps.length - 1] = { ...last, status: "done" };
+  }
+  const saved = pipe.l0_count > 0;
+  const archived = saved && (pipe.category === "idle" || downstreamFailure || last?.status === "done");
+  const l0 = archived ? "done" : capture?.status || "pending";
+  const l1 = failure === "L1" ? "failed" : l0 !== "done" ? "pending"
+    : pipe.processed === pipe.l0_count ? "done" : "waiting";
+  steps.push({ label: "Save archive (L0)", status: l0 }, { label: "Build records (L1)", status: l1 });
+  if (failure?.startsWith("View:")) steps.push({ label: "Update view", status: "failed" });
+  return steps;
+}
+
+function renderPipelineStatus(pipe, steps) {
+  if (pipe.category === "failed") return '<span class="status err">Failed</span>';
+  if (pipe.category !== "idle") return "";
+  if (steps.at(-1)?.status === "waiting") return '<span class="status">Awaiting processing</span>';
+  return `<span class="status ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
 }
 
 const WECHAT_NEXT_STEPS = {
@@ -199,7 +232,7 @@ const WECHAT_NEXT_STEPS = {
 
 function renderImportDetails(pipe, steps) {
   const next = pipe.source === "wechat" && ["waiting", "idle"].includes(pipe.category)
-    ? WECHAT_NEXT_STEPS[pipe.state] : "";
+    ? WECHAT_NEXT_STEPS[pipe.state] : pipe.category === "waiting" ? pipe.hint : "";
   const items = steps.map((step, i) => {
     const status = step.status || "pending";
     const current = status === "waiting" || status === "running" || status === "failed";
@@ -218,10 +251,12 @@ function renderImportDetails(pipe, steps) {
 }
 
 function renderPipelineCard(pipe, source, expanded) {
-  const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
+  const steps = importSteps(pipe);
+  const option = pipe.option || platformFor(pipe);
+  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
   const summary = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
   const key = pipe.pipeline_id + ":" + (pipe.option?.platform || "");
-  const open = expanded.get(key) ?? pipe.category !== "idle";
+  const open = expanded.get(key);
   const title = esc(pipe.title || pipe.source);
   return `
     <div class="source-row">
@@ -229,10 +264,10 @@ function renderPipelineCard(pipe, source, expanded) {
         <summary>
           ${renderSourceIcon(pipe)}
           <span class="src-meta">
-            <strong>${title}</strong>
+            <span class="src-title"><strong>${title}</strong>${tag}</span>
             ${summary ? `<span class="src-stats">${summary}</span>` : ""}
           </span>
-          ${renderPipelineStatus(pipe)}
+          ${renderPipelineStatus(pipe, steps)}
         </summary>
         ${renderImportDetails(pipe, steps)}
       </details>
@@ -316,8 +351,6 @@ function render(snap) {
   document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
   connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
 
-  const picker = document.getElementById("add-source");
-  if (!snapshot) picker.open = !pipelines.length;
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
   flow.update(list, byType);
 }

@@ -48,11 +48,11 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertFalse(welcome["initialized"])
             self.assertEqual(welcome["origin"], "uninitialized")
             self.assertFalse((fake_home / ".beaverlife").exists())
-            self.assertEqual(len(welcome["sources"]), 1)
-            self.assertEqual(welcome["sources"][0]["source"], "wechat")
-            self.assertEqual(welcome["sources"][0]["title"], "WeChat")
+            sources = {s["source"]: s for s in welcome["sources"]}
+            self.assertEqual(set(sources), {"wechat", "imessage", "apple-mail", "rss"})
+            self.assertEqual(sources["wechat"]["title"], "WeChat")
             self.assertEqual(welcome["pipelines"], [])
-            self.assertEqual(len(welcome["sources"][0]["steps"]), 5)
+            self.assertEqual(len(sources["wechat"]["steps"]), 5)
 
             # 2. Start minimal Web UI against uninitialized config
             old_home = os.environ.get("HOME")
@@ -99,9 +99,9 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(api_first["app_name"], "Life Tracker")
                 self.assertIn("github.com/daya0576/beaverlife", api_first["repo_url"])
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
-                self.assertEqual(api_first["sources"][0]["group"], "Message")
+                self.assertEqual({s["group"] for s in api_first["sources"]}, {"Message", "Document"})
                 self.assertEqual(api_first["pipelines"], [])
-                self.assertEqual(api_first["sources"][0]["archives"], [])
+                self.assertTrue(all(not s["archives"] for s in api_first["sources"]))
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
@@ -150,7 +150,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 with urlopen(f"{base}/") as resp:
                     html_ready = resp.read().decode("utf-8")
                 self.assertEqual(html, html_ready)
-                archives = api_ready["sources"][0]["archives"]
+                archives = next(s["archives"] for s in api_ready["sources"] if s["source"] == "wechat")
                 self.assertEqual([(a["kind"], a["count"], a["bytes"]) for a in archives],
                                  [("ios_backup", 1, 1)])
                 self.assertEqual(set(archives[0]), {"kind", "count", "bytes", "latest"})

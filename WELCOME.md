@@ -30,6 +30,25 @@ beaverlife inspect <source>
 3. Invoke only actions listed in `actions` until `category` reaches `idle`.
 4. If `category` becomes `failed`, run `beaverlife inspect <source>` and prefer `resume` or `retry_downstream` over `reset` so earlier step progress is preserved.
 
+### Snapshot imports
+
+Confirm scope before importing private messages. The local archive is permanent, and
+the web UI can show samples to anyone with access to it. On macOS the importing
+terminal may need Full Disk Access. Do not change permissions automatically.
+
+| Source | Default input | Optional parameter |
+|---|---|---|
+| `imessage` | `~/Library/Messages/chat.db`, including SMS | `-p path=/path/to/chat.db` |
+| `apple-mail` | `~/Library/Mail` | `-p path=/path/to/mailbox` or one EMLX/EML file |
+| `rss` | `https://changchen.me/atom.xml` | `-p url=https://example.org/feed.xml` (public only) |
+
+Start a pipeline with `beaverlife start <source>`, run `beaverlife act <pipeline-id> import`,
+and later `beaverlife act <pipeline-id> sync` on demand. These are not background
+subscriptions. Messages snapshots include attachment metadata, not external files.
+Mail archives include embedded MIME attachments, not detached files or remote content.
+Each changed Messages database or feed produces a new snapshot; Mail stores only new
+file contents. Existing records are updated by stable ID, not removed on source deletion.
+
 ## Step 3 — Verify & Optional Discovery Pointer
 
 1. Once `category` reaches `idle`, verify retrieval with a sample query:

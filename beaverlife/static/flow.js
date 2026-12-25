@@ -4,6 +4,8 @@ const recordNames = { Message: "Messages", Document: "Documents", Media: "Media"
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
 export function archivePlatform(source, kind) {
+  if (source === "apple-mail" || source === "imessage") return "macOS";
+  if (source === "rss") return "Web";
   if (source !== "wechat") return "";
   if (kind === "json_sync") return "macOS";
   if (kind === "ios_backup" || kind === "ios_manifest_zip") return "iOS";
