@@ -204,7 +204,6 @@ export function dataFlow(root, options) {
     for (const [to, node] of nodes) {
       for (const from of node.inputs) {
         const path = document.createElementNS(svg.namespaceURI, "path");
-        path.setAttribute("marker-end", "url(#flow-arrow)");
         nodes.get(from).outputs.push(to);
         svg.append(path);
         links.push({ from, to, path });

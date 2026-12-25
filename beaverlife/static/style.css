@@ -90,8 +90,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .flow-board{background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}
 .flow-graph{position:relative;display:flex;gap:9%;padding:24px 3% 36px}
 .flow-graph>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:none;stroke:var(--dim);stroke-width:1.5}
-.flow-graph path.lit{stroke:var(--ok);stroke-width:2}
-.flow-graph marker path{stroke:var(--dim);fill:var(--dim)}
+.flow-graph path.lit{stroke:var(--ok);stroke-width:2;marker-end:url(#flow-arrow)}
+.flow-graph marker path{stroke:var(--ok);fill:var(--ok)}
 .flow-graph .dim{opacity:.32}
 .flow-lane{display:flex;flex-direction:column;flex:1;min-width:0;gap:22px}
 .flow-lane h2{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:.04em;margin:0;text-align:center}
