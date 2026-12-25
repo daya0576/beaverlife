@@ -284,6 +284,19 @@ class Store:
             row = self._conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM l0_records").fetchone()
         return int(row[0])
 
+    def archive_summary(self, source: str) -> list[dict[str, Any]]:
+        """Count stored archives once, even when several runs reference the same file."""
+        rows = self._conn.execute(
+            """
+            SELECT json_extract(metadata_json, '$.archive_kind') AS kind,
+                   COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes,
+                   MAX(captured_at) AS latest
+            FROM l0_records WHERE source = ? GROUP BY kind ORDER BY MIN(seq)
+            """,
+            (source,),
+        )
+        return [dict(row) for row in rows]
+
     def l0_blob_path(self, record: L0Record) -> Path | None:
         if not record.blob_relpath:
             return None

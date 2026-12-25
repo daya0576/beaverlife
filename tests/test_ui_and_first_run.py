@@ -73,11 +73,13 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn('id="connected-sources"', html)
                 self.assertIn("New connection", html)
                 self.assertIn("Connections", html)
+                self.assertIn('data-tab="flow"', html)
+                self.assertIn('id="tab-flow"', html)
                 self.assertNotIn("WeChat", html)
                 self.assertIn('type="module" src="/static/app.js"', html)
                 self.assertIn('data-tab="statistics"', html)
                 self.assertIn('id="calendar"', html.split('id="tab-statistics"')[1])
-                for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "style.css"):
+                for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "flow.js", "style.css"):
                     with urlopen(f"{base}/static/{asset}") as resp:
                         self.assertTrue(resp.read())
                         self.assertEqual(resp.headers.get_content_type(),
@@ -99,6 +101,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
                 self.assertEqual(api_first["sources"][0]["group"], "Message")
                 self.assertEqual(api_first["pipelines"], [])
+                self.assertEqual(api_first["sources"][0]["archives"], [])
                 self.assertFalse((fake_home / ".beaverlife").exists())
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
@@ -128,6 +131,11 @@ class UiAndFirstRunTest(unittest.TestCase):
                     self.assertEqual(p1["pipeline_id"], "wechat-1")
                     self.assertEqual(p1["title"], "WeChat")
                     self.assertEqual(len(p1["steps"]), 5)
+                    for i, kind in enumerate(("ios_backup", "json_sync", "json_sync")):
+                        kernel.store.put_l0_bytes(
+                            "wechat", bytes([i]), filename=f"archive-{i}",
+                            metadata={"archive_kind": kind, "private_note": "not for the UI"},
+                        )
                 finally:
                     kernel.close()
 
@@ -140,6 +148,10 @@ class UiAndFirstRunTest(unittest.TestCase):
                 with urlopen(f"{base}/") as resp:
                     html_ready = resp.read().decode("utf-8")
                 self.assertEqual(html, html_ready)
+                archives = api_ready["sources"][0]["archives"]
+                self.assertEqual([(a["kind"], a["count"], a["bytes"]) for a in archives],
+                                 [("ios_backup", 1, 1), ("json_sync", 2, 2)])
+                self.assertEqual(set(archives[0]), {"kind", "count", "bytes", "latest"})
                 self.assertNotIn("data", api_ready["pipelines"][0])
                 self.assertIn("Live Sync", [step["label"] for step in api_ready["pipelines"][0]["steps"]])
                 for route in ("api/samples", "api/samples?type=Invalid", "api/samples?day=2025-02-29",

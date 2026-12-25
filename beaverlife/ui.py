@@ -36,7 +36,7 @@ _ASSETS = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/static/style.css": ("style.css", "text/css"),
-    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples")},
+    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow")},
 }
 
 
@@ -138,6 +138,7 @@ def build_snapshot(
                         category=view.category,
                         has_data=False,
                     ),
+                    "archives": [],
                     "l0_count": 0,
                     "l0_bytes": 0,
                     "l1_count": 0,
@@ -166,6 +167,9 @@ def build_snapshot(
     kernel = Kernel(home=res.home, read_only=read_only)
     try:
         register_builtin_extensions(kernel)
+        sources = kernel.list_sources()
+        for source in sources:
+            source["archives"] = kernel.store.archive_summary(source["source"])
         return {
             "app_name": "Life Tracker",
             "repo_url": REPO_URL,
@@ -180,7 +184,7 @@ def build_snapshot(
                 "l1_records": kernel.store.count_l1(),
                 "l1_by_type": kernel.store.count_l1_by_type(),
             },
-            "sources": kernel.list_sources(),
+            "sources": sources,
             "pipelines": kernel.list_pipelines(),
         }
     finally:

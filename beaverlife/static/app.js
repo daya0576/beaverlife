@@ -1,6 +1,7 @@
 import { esc, countHtml, fmtBytes } from "./format.js";
 import { activityCalendar } from "./heatmap.js";
 import { samplePanel } from "./samples.js";
+import { dataFlow } from "./flow.js";
 
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
 const PRIMITIVE_ICONS = {
@@ -26,6 +27,7 @@ function renderSourceIcon(src) {
 
 function tabFromHash() {
   if (location.hash === "#statistics") return "statistics";
+  if (location.hash === "#flow") return "flow";
   return ["#connections", "#sources", "#pipelines"].includes(location.hash) ? "connections" : "home";
 }
 
@@ -132,15 +134,24 @@ function importSummary(pipe, source) {
   return parts.join(" · ");
 }
 
-function renderPipelineStatus(pipe, steps) {
-  const current = steps.find(step => ["waiting", "running", "failed"].includes(step.status))
+function currentStep(pipe) {
+  const steps = pipe.steps || [];
+  return steps.find(step => ["waiting", "running", "failed"].includes(step.status))
     || steps.findLast(step => step.status === "done");
-  const option = SOURCE_PLATFORMS[pipe.source]?.find(item => item.steps.includes(current?.id));
+}
+
+function platformFor(pipe) {
+  const current = currentStep(pipe);
+  return SOURCE_PLATFORMS[pipe.source]?.find(item => item.steps.includes(current?.id));
+}
+
+function renderPipelineStatus(pipe) {
+  const option = platformFor(pipe);
   const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
   let status = "";
   if (pipe.category === "failed") status = '<span class="err">Failed</span>';
   else if (pipe.category === "idle") status = `<span class="ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
-  else if (!tag) status = esc(current?.label || "In progress");
+  else if (!tag) status = esc(currentStep(pipe)?.label || "In progress");
   return `<span class="status">${status}${tag}</span>`;
 }
 
@@ -187,7 +198,7 @@ function renderPipelineCard(pipe, source, expanded) {
             <strong>${title}</strong>
             ${summary ? `<span class="src-stats">${summary}</span>` : ""}
           </span>
-          ${renderPipelineStatus(pipe, steps)}
+          ${renderPipelineStatus(pipe)}
         </summary>
         ${renderImportDetails(pipe, steps)}
       </details>
@@ -273,8 +284,12 @@ function render(snap) {
   const picker = document.getElementById("add-source");
   if (!snapshot) picker.open = !pipelines.length;
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
+  flow.update(list, pipelines, byType);
 }
 
+const flow = dataFlow(document.getElementById("flow"), {
+  platformFor, renderSourceIcon, icons: PRIMITIVE_ICONS
+});
 const samples = samplePanel();
 const statsGrid = document.getElementById("stats-grid");
 function renderStats(totals) {
