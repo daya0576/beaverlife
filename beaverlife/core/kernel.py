@@ -602,7 +602,8 @@ class Kernel:
                     groups.append(self._connection_refs(pipe, card, archives))
                     rows.append({
                         "source": name, "pipeline_id": pipe["pipeline_id"],
-                        "title": pipe["title"], "platform": card["platform"],
+                        # Pipeline titles can contain feed addresses. Statistics only needs the source label.
+                        "title": ext.title or name, "platform": card["platform"],
                     })
             for row, counts in zip(rows, self.store.connection_counts(name, groups, day=day), strict=True):
                 result.append({**row, "counts": counts})

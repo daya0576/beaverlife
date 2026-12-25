@@ -279,7 +279,10 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #day-summary :is(th,td){font-weight:400;padding:7px 10px}
 #day-summary th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;padding-left:0;white-space:normal;overflow-wrap:anywhere}
 #day-summary tr > :last-child{padding-right:0}
-#day-summary tbody tr{color:var(--fg);border-top:1px solid var(--border-soft)}
+#day-summary tbody tr{color:var(--fg);border-top:1px solid var(--border-soft);cursor:pointer}
+#day-summary tbody tr:hover,#day-summary tbody tr:hover th{background:var(--hover-bg)}
+#day-summary button{border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:0;overflow-wrap:anywhere}
+#day-summary button[aria-pressed=true]{font-weight:600}
 #day-summary .platform-tag{margin-left:6px}
 #day-summary svg{display:none}
 @media(max-width:600px){

@@ -21,7 +21,7 @@ export function activityCalendar(icons, getJson, refresh) {
   let stats, signature;
   let request = 0;
   let filter = "All";
-  let sources = new Map();
+  let restoreFocus = "";
   let allDates = [];
   let data = {};
   let overview = "";
@@ -41,28 +41,29 @@ export function activityCalendar(icons, getJson, refresh) {
     for (const node of [grid, connections, metrics, summary, dayTitle]) node.replaceChildren();
   }
 
-  function nameOf(row) {
-    const name = sources.get(row.source)?.title || row.source;
-    return row.title && row.title !== name ? name + " · " + row.title : name;
-  }
-
-  function setConnections(rows, catalog) {
-    sources = catalog;
-    // Flow omits per-type counts when this connection owns the entire source.
-    allDates = rows.map(({ pipeline_id, source, title, platform, flow }) => ({
-      pipeline_id, source, title, platform,
-      counts: flow ? flow.l1_by_type ?? sources.get(source)?.l1_by_type ?? {} : {}
-    }));
+  function setConnections(groups, sources) {
+    // Use the same groups as Connections. Feed addresses belong in the feed list only.
+    allDates = Array.from(groups, ([group, [row]]) => {
+      const { source, platform, flow } = row;
+      const catalog = sources.get(source);
+      const name = catalog?.title || source;
+      const grouped = group === source;
+      const title = !grouped && row.title && row.title !== name ? name + " · " + row.title : name;
+      const key = grouped ? source : connectionKey(row);
+      // A flow covering its entire source has no separate per-type counts.
+      const counts = grouped ? catalog?.l1_by_type : flow && (flow.l1_by_type ?? catalog?.l1_by_type);
+      return { key, source, platform, title, grouped, counts: counts || {} };
+    });
     const previous = connection.value;
-    connection.replaceChildren(new Option("All connections", ""), ...rows.map(row => {
-      const label = [nameOf(row), row.platform].filter(Boolean).join(" · ");
-      return new Option(label, connectionKey(row));
-    }));
-    if (rows.some(row => connectionKey(row) === previous)) connection.value = previous;
+    connection.replaceChildren(new Option("All connections", ""), ...allDates.map(row =>
+      new Option([row.title, row.platform].filter(Boolean).join(" · "), row.key)
+    ));
+    if (allDates.some(row => row.key === previous)) connection.value = previous;
   }
 
   function query() {
-    return connection.value ? "?" + connection.value : "";
+    const selected = allDates.find(row => row.key === connection.value);
+    return selected && !selected.grouped ? "?" + selected.key : "";
   }
 
   function update(next, { pipelines }) {
@@ -72,7 +73,9 @@ export function activityCalendar(icons, getJson, refresh) {
     const previousYear = year.value;
     stats = next;
     dateInput.max = stats.today;
-    const totals = Object.values(stats.totals);
+    const groupedSource = allDates.find(row => row.key === connection.value && row.grouped)?.source;
+    const values = rows => groupedSource ? [rows[groupedSource] || {}] : Object.values(rows);
+    const totals = values(stats.totals);
     metrics.innerHTML = Object.keys(recordNames).map(type => `
       <div class="metric">
         <div class="metric-k prim-label">${icons[type]}${recordNames[type]}</div>
@@ -81,7 +84,7 @@ export function activityCalendar(icons, getJson, refresh) {
 
     const years = new Set([stats.today.slice(0, 4)]);
     data = Object.fromEntries(types.map(type => [type, {}]));
-    for (const series of Object.values(stats.daily)) {
+    for (const series of values(stats.daily)) {
       for (const type of types) {
         for (const [day, count] of Object.entries(series[type] || {})) {
           if (day > stats.today) continue;
@@ -117,9 +120,13 @@ export function activityCalendar(icons, getJson, refresh) {
       : "All dates";
     if (date) connections.textContent = "Loading counts…";
     try {
-      const rows = date ? await getJson("/api/statistics/connections?day=" + date) : allDates;
-      if (token !== request) return;
-      const visible = rows.filter(row => !connection.value || connectionKey(row) === connection.value);
+      const visible = allDates.filter(row => !connection.value || row.key === connection.value);
+      const daily = new Map();
+      if (date && visible.some(row => !row.grouped)) {
+        const rows = await getJson("/api/statistics/connections?day=" + date);
+        if (token !== request) return;
+        for (const row of rows) daily.set(connectionKey(row), row.counts);
+      }
       if (!visible.length) {
         connections.textContent = "No connections yet.";
         return;
@@ -128,16 +135,25 @@ export function activityCalendar(icons, getJson, refresh) {
       const columns = kinds.map(type => `<th scope="col" title="${recordNames[type]}" aria-label="${recordNames[type]}">
         ${icons[type]}<span class="type-label">${recordNames[type]}</span></th>`);
       const body = visible.map(row => {
-        const title = nameOf(row);
         const platform = row.platform ? `<span class="platform-tag">${esc(row.platform)}</span>` : "";
-        const counts = kinds.map(type => row.counts[type] || 0);
-        return `<tr><th scope="row">${esc(title)}${platform}</th>
+        const counts = kinds.map(type => {
+          if (!date) return row.counts[type] || 0;
+          if (row.grouped) return stats.daily[row.source]?.[type]?.[date] || 0;
+          return daily.get(row.key)?.[type] || 0;
+        });
+        const active = row.key === connection.value;
+        return `<tr data-connection="${esc(row.key)}"><th scope="row">
+          <button type="button" aria-pressed="${active}" title="${active ? "Clear connection filter" : "Filter by connection"}">${esc(row.title)}${platform}</button></th>
           ${counts.map(n => `<td>${countHtml(n)}</td>`).join("")}
           <td>${countHtml(counts.reduce((a, b) => a + b, 0))}</td></tr>`;
       });
       connections.innerHTML = `<table aria-labelledby="day-title"><thead><tr>
         <th scope="col">Connection</th>${columns.join("")}<th scope="col">Total</th>
         </tr></thead><tbody>${body.join("")}</tbody></table>`;
+      if (restoreFocus) {
+        connections.querySelector(`[data-connection="${CSS.escape(restoreFocus)}"] button`)?.focus({ preventScroll: true });
+        restoreFocus = "";
+      }
     } catch {
       if (token !== request) return;
       connections.textContent = "Could not load connection counts. Retrying…";
@@ -217,9 +233,21 @@ export function activityCalendar(icons, getJson, refresh) {
   });
   dateToggle.addEventListener("click", () => select(dateInput.value ? "" : stats.today));
   year.addEventListener("change", () => select(""));
-  connection.addEventListener("change", () => {
+  function applyConnection() {
     clearResults();
     refresh();
+  }
+  connection.addEventListener("change", () => {
+    restoreFocus = "";
+    applyConnection();
+  });
+  connections.addEventListener("click", event => {
+    const row = event.target.closest("tr[data-connection]");
+    if (!row) return;
+    const key = row.dataset.connection;
+    restoreFocus = event.detail === 0 ? key : "";
+    connection.value = connection.value === key ? "" : key;
+    applyConnection();
   });
   buttons.forEach(btn => btn.addEventListener("click", () => {
     filter = btn.value;

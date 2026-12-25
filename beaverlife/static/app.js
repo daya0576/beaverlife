@@ -296,6 +296,7 @@ function renderConnections(rows, sources) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
+  calendar.setConnections(groups, sources);
   document.getElementById("nav-src-count").innerHTML = countHtml(groups.size);
   connected.innerHTML = Array.from(groups, ([key, pipes]) =>
     renderConnection(pipes, sources.get(pipes[0].source), key, previous.get(key)?.open)
@@ -413,7 +414,6 @@ function render(snap) {
   );
   flow.update(list, byType, rows);
   renderConnections(rows, sources);
-  calendar.setConnections(rows, sources);
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }
 
