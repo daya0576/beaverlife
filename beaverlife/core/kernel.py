@@ -454,12 +454,15 @@ class Kernel:
 
     def _project_pipeline(self, ext: SourceExtension, row: PipelineRow) -> dict[str, Any]:
         archives: dict[str, dict[str, int]] = {}
+        transforms = self._transforms_by_source.get(row.source, [])
         for ref in row.l0_refs:
             rec = self.store.get_l0(ref)
             if rec is None:
                 continue
             kind = str(rec.metadata.get("archive_kind") or "")
-            group = archives.setdefault(kind, {"count": 0, "bytes": 0})
+            group = archives.setdefault(kind, {"count": 0, "bytes": 0, "processed": 0})
+            if transforms and all(self.store.is_l0_processed(t.name, ref, t.version) for t in transforms):
+                group["processed"] += 1
             group["count"] += 1
             group["bytes"] += rec.size_bytes or 0
         l0_bytes = sum(group["bytes"] for group in archives.values())

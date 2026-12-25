@@ -187,6 +187,8 @@ class KernelTest(unittest.TestCase):
                 st_l1_fail = k1.act("immich", "sync_catalog", {"album": "favorites"})
                 self.assertEqual(st_l1_fail["category"], "failed")
                 self.assertEqual(st_l1_fail["error_stage"], "L0:immich -> L1")
+                self.assertEqual(st_l1_fail["l0_count"], 1)
+                self.assertEqual(sum(a["processed"] for a in st_l1_fail["archives"].values()), 0)
                 self.assertEqual(st_l1_fail["data"]["album"], "favorites")
             finally:
                 k1.close()
