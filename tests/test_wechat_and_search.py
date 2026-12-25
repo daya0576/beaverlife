@@ -319,6 +319,10 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                         f"INSERT INTO Chat_{bob_md5} VALUES (?, ?, ?, ?, ?, ?)",
                         (2, 90002, 1766000600, compressed_payload, 1, 0),
                     )
+                    m_conn.execute(
+                        f"INSERT INTO Chat_{bob_md5} VALUES (?, ?, ?, ?, ?, ?)",
+                        (3, 90003, 1766000700, "", 34, 1),
+                    )
             finally:
                 m_conn.close()
 
@@ -335,6 +339,14 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                         "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
                         (fid_msg, f"Documents/{acct_hash}/DB/message_1.sqlite"),
                     )
+                    fid_audio = "e0" + "3" * 38
+                    audio_file = valid_dir / fid_audio[:2] / fid_audio
+                    audio_file.parent.mkdir()
+                    audio_file.write_bytes(b"\x02#!SILK_V3 sample")
+                    man_conn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_audio, f"Documents/{acct_hash}/Audio/{bob_md5}/3.aud"),
+                    )
             finally:
                 man_conn.close()
 
@@ -347,9 +359,14 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 self.assertEqual(st1["data"]["message_dbs"], 1)
 
                 # Step 2: export_backup_zip packs SQLite DBs -> L0 -> L1 -> View:search
-                st2 = kernel.act("wechat", "export_backup_zip", {"include_media": "false"})
+                st2 = kernel.act("wechat", "export_backup_zip", {"include_media": "true"})
                 self.assertEqual(st2["category"], "idle")
                 self.assertEqual(st2["state"], "done")
+
+                voice = kernel.call_tool("get", id="wechat:msg:svr_90003")
+                audio = kernel.call_tool("get", id=voice["attachment_refs"][0], include_binary=True)
+                self.assertEqual(audio["mime_type"], "audio/silk")
+                self.assertEqual(audio["binary"], audio_file.read_bytes())
 
                 # Search by remark ("Doctor Bob") and zstd-decompressed text ("MRI")
                 hits = kernel.call_tool("search", query="cholesterol", entity="Doctor Bob")
@@ -372,6 +389,17 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
             fid_contact = "aa" + "1" * 38
             fid_msg = "bb" + "2" * 38
             fid_img = "cc" + "3" * 38
+            jpeg = b"\xff\xd8\xff\xe0preview"
+            assets = [
+                (f"Img/{carol_md5}/2.pic_thum", jpeg),
+                (f"Img/{carol_md5}/2.pic", b"wxgfimage"),
+                (f"Video/{carol_md5}/3.video_thum", jpeg),
+                (f"Video/{carol_md5}/3.mp4", b""),
+                (f"Video/{carol_md5}/4.mp4", b"\0\0\0\x1cftypisom"),
+                (f"Img/{carol_md5}/5.pic_hd", None),
+                (f"Img/{'0' * 32}/5.pic", jpeg),
+                (f"Img/{carol_md5}/1.pic", jpeg),
+            ]
 
             man_db = root / "Manifest.db"
             mconn = sqlite3.connect(man_db)
@@ -389,6 +417,10 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                     mconn.execute(
                         "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
                         (fid_img, f"Documents/{acct_hash}/Img/scan.png"),
+                    )
+                    mconn.executemany(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        [(f"{i:040x}", f"Documents/{acct_hash}/{path}") for i, (path, _) in enumerate(assets)],
                     )
             finally:
                 mconn.close()
@@ -423,6 +455,10 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                         f"INSERT INTO Chat_{carol_md5} VALUES (?, ?, ?, ?, ?, ?)",
                         (1, 77001, 1766500000, app_xml, 49, 0),
                     )
+                    sconn.executemany(
+                        f"INSERT INTO Chat_{carol_md5} VALUES (?, ?, 1766500001, '', ?, 1)",
+                        [(2, 77002, 3), (3, 77003, 43), (4, 77004, 43), (5, 77005, 3)],
+                    )
             finally:
                 sconn.close()
 
@@ -437,6 +473,9 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 zf.write(contact_db, arcname=f"{fid_contact[:2]}/{fid_contact}")
                 zf.write(mm_db, arcname=f"{fid_msg[:2]}/{fid_msg}")
                 zf.writestr(f"{fid_img[:2]}/{fid_img}", png_bytes)
+                for i, (_, content) in enumerate(assets):
+                    if content is not None:
+                        zf.writestr(f"00/{i:040x}", content)
 
             # Build fake desktop xwechat_files for wechat-live
             xwechat = root / "xwechat_files" / "acct_01" / "db_storage" / "message"
@@ -486,6 +525,24 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 # Search OpenIM contact + quoted XML message
                 hits = kernel.call_tool("search", query="ADR-0004", entity="Carol Work")
                 self.assertEqual([h["id"] for h in hits], ["wechat:msg:svr_77001"])
+
+                hits = kernel.call_tool("search", source="wechat", type="Media", entity="Carol Work")
+                self.assertEqual(len(hits), 3)
+                for num, mime, content, preview in [
+                    (2, "image/x-wxgf", b"wxgfimage", False),
+                    (3, "image/jpeg", jpeg, True),
+                    (4, "video/mp4", b"\0\0\0\x1cftypisom", False),
+                ]:
+                    msg = kernel.call_tool("get", id=f"wechat:msg:svr_7700{num}")
+                    self.assertEqual(msg["attachment_refs"], [f"wechat:media:svr_7700{num}"])
+                    media = kernel.call_tool("get", id=msg["attachment_refs"][0], include_binary=True)
+                    self.assertEqual(media["mime_type"], mime)
+                    self.assertEqual(media["binary"], content)
+                    self.assertEqual(media["metadata"]["thumbnail_only"], preview)
+                    self.assertEqual(media["metadata"]["message_id"], msg["id"])
+                for num in (1, 5):
+                    msg = kernel.call_tool("get", id=f"wechat:msg:svr_7700{num}")
+                    self.assertEqual(msg["attachment_refs"], [])
 
                 # Resolve binary inside ios_manifest_zip by logical relativePath
                 l0_ref = kernel.store.list_l0("wechat")[0].ref

@@ -185,13 +185,85 @@ def _iter_manifest_records(zf: zipfile.ZipFile, member: str) -> list[dict[str, A
     return items
 
 
+# Prefer full assets to previews. One chat message contributes at most one Media.
+_IOS_MEDIA = {
+    3: ("Image", "Img", (".pic_hd", ".pic_mid", ".pic", ".pic_thum")),
+    34: ("Voice", "Audio", (".aud",)),
+    43: ("Video", "Video", (".mp4", "_raw.mp4", ".video_thum")),
+}
+
+
+def _ios_media_mime(header: bytes) -> str:
+    # iOS picture extensions describe a rendition, not the file encoding.
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if header.startswith(b"wxgf"):
+        return "image/x-wxgf"
+    if header.startswith(b"GIF8"):
+        return "image/gif"
+    if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+        return "image/webp"
+    if header[4:8] == b"ftyp":
+        return "image/heic" if header[8:12] in (b"heic", b"heix", b"mif1") else "video/mp4"
+    if header.startswith((b"\x02#!SILK", b"#!SILK")):
+        return "audio/silk"
+    if header.startswith(b"#!OPUS"):
+        return "audio/x-wechat-opus"
+    if header.startswith(b"#!AMR"):
+        return "audio/amr"
+    return "application/octet-stream"
+
+
+class _IOSMedia:
+    def __init__(self, zf: zipfile.ZipFile) -> None:
+        self.zf = zf
+        self.members: dict[str, str] = {}
+
+    def add(self, relative_path: str, member: str) -> None:
+        if self.zf.getinfo(member).file_size:
+            self.members[relative_path] = member
+
+    def attachment(
+        self, msg_type: int, account: str, chat: str, local_id: int, message: Message,
+    ) -> Media | None:
+        label, folder, suffixes = _IOS_MEDIA[msg_type]
+        for suffix in suffixes:
+            member = self.members.get(f"Documents/{account}/{folder}/{chat}/{local_id}{suffix}")
+            if not member:
+                continue
+            with self.zf.open(member) as stream:
+                mime = _ios_media_mime(stream.read(16))
+            preview = suffix.endswith("_thum")
+            return Media(
+                id=message.id.replace("wechat:msg:", "wechat:media:", 1),
+                source=message.source,
+                time=message.time,
+                # Address the ZIP member directly; avoid unpacking Manifest.db on every get.
+                external_ref=f"{message.provenance_refs[0]}#{member}",
+                caption=f"{label} thumbnail" if preview else label,
+                mime_type=mime,
+                provenance_refs=message.provenance_refs,
+                metadata={
+                    "message_id": message.id,
+                    "thread": message.thread,
+                    "entities": [message.sender, *message.recipients],
+                    "kind": label.lower(),
+                    "thumbnail_only": preview,
+                    "variant": suffix.lstrip("._"),
+                },
+            )
+        return None
+
+
 class WechatToL1(TransformExtension):
     """Parse L0:wechat archives into deterministic Entity, Message, Media, and Document items."""
 
     name = "L0:wechat -> L1"
     input = "L0:wechat"
     output = "L1"
-    version = "0.2.0"
+    version = "0.3.0"
 
     def run(self, ctx: TransformContext) -> None:
         for l0 in ctx.unprocessed_l0_records():
@@ -254,12 +326,14 @@ class WechatToL1(TransformExtension):
                 flag_clause = " AND flags = 1" if "flags" in cols else ""
                 rows = conn.execute(
                     f"SELECT fileID, relativePath FROM Files WHERE domain = 'AppDomain-com.tencent.xin'{flag_clause} "
-                    "AND relativePath LIKE 'Documents/%/DB/%'"
+                    "AND (relativePath LIKE 'Documents/%/DB/%' OR relativePath LIKE 'Documents/%/Img/%' "
+                    "OR relativePath LIKE 'Documents/%/Audio/%' OR relativePath LIKE 'Documents/%/Video/%')"
                 ).fetchall()
             finally:
                 conn.close()
 
             names = set(zf.namelist())
+            media = _IOSMedia(zf)
             db_members: list[tuple[str, str]] = []
             for raw_fid, raw_rel in rows:
                 fid = str(raw_fid or "").strip()
@@ -267,7 +341,13 @@ class WechatToL1(TransformExtension):
                 if len(fid) < 3 or not rel:
                     continue
                 parts = PurePosixPath(rel).parts
-                if len(parts) < 4 or parts[0] != "Documents" or parts[2] != "DB" or ".." in parts:
+                if len(parts) < 4 or parts[0] != "Documents" or ".." in parts:
+                    continue
+                zmember = f"{prefix}{fid[:2]}/{fid}"
+                if zmember not in names or "/" in fid:
+                    continue
+                if parts[2] != "DB":
+                    media.add(rel, zmember)
                     continue
                 fname = parts[-1]
                 if not (
@@ -276,16 +356,13 @@ class WechatToL1(TransformExtension):
                     or fname.startswith("message_")
                 ):
                     continue
-                zmember = f"{prefix}{fid[:2]}/{fid}"
-                if zmember not in names:
-                    continue
                 dest = work_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(zmember) as src_f, dest.open("wb") as dst_f:
                     shutil.copyfileobj(src_f, dst_f)
                 db_members.append((parts[1], rel))
 
-            self._ingest_extracted_ios_dbs(ctx, l0, work_dir, db_members)
+            self._ingest_extracted_ios_dbs(ctx, l0, work_dir, db_members, media)
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -299,21 +376,24 @@ class WechatToL1(TransformExtension):
         work_dir = Path(tempfile.mkdtemp(dir=ctx.staging_dir, prefix="ios_l1_"))
         try:
             db_members: list[tuple[str, str]] = []
+            media = _IOSMedia(zf)
             for member in zf.namelist():
-                if member.endswith("/") or member.startswith("__MACOSX/"):
+                if member.endswith("/") or member.startswith("__MACOSX/") or not member.startswith(prefix):
                     continue
-                rel = member.removeprefix(prefix) if prefix and member.startswith(prefix) else member
+                rel = member.removeprefix(prefix)
                 parts = PurePosixPath(rel).parts
-                if len(parts) >= 4 and parts[0] == "Documents" and parts[2] == "DB":
-                    if ".." in parts:
-                        continue
+                if len(parts) < 4 or parts[0] != "Documents" or ".." in parts:
+                    continue
+                if parts[2] in {"Img", "Audio", "Video"}:
+                    media.add(rel, member)
+                elif parts[2] == "DB":
                     dest = work_dir / rel
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(member) as src_f, dest.open("wb") as dst_f:
                         shutil.copyfileobj(src_f, dst_f)
                     db_members.append((parts[1], rel))
 
-            self._ingest_extracted_ios_dbs(ctx, l0, work_dir, db_members)
+            self._ingest_extracted_ios_dbs(ctx, l0, work_dir, db_members, media)
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -323,6 +403,7 @@ class WechatToL1(TransformExtension):
         l0: L0Record,
         work_dir: Path,
         db_members: list[tuple[str, str]],
+        media: _IOSMedia,
     ) -> None:
         accounts = sorted({acct for acct, _ in db_members})
         seen_entities: set[str] = set()
@@ -367,6 +448,7 @@ class WechatToL1(TransformExtension):
                     emit,
                     l0,
                     db_file,
+                    media=media,
                     acct_hash=acct_hash,
                     self_ent_id=self_ent_id,
                     seen_entities=seen_entities,
@@ -451,6 +533,7 @@ class WechatToL1(TransformExtension):
         l0: L0Record,
         db_file: Path,
         *,
+        media: _IOSMedia,
         acct_hash: str,
         self_ent_id: str,
         seen_entities: set[str],
@@ -544,19 +627,23 @@ class WechatToL1(TransformExtension):
                         **decode_meta,
                         **struct_meta,
                     }
-                    emit(
-                        Message(
-                            id=f"wechat:msg:{unique_key}",
-                            source="wechat",
-                            time=iso_time,
-                            thread=peer_acct,
-                            sender=sender_id,
-                            recipients=recipients,
-                            body=body,
-                            provenance_refs=[l0.ref],
-                            metadata=meta,
-                        )
+                    message = Message(
+                        id=f"wechat:msg:{unique_key}",
+                        source="wechat",
+                        time=iso_time,
+                        thread=peer_acct,
+                        sender=sender_id,
+                        recipients=recipients,
+                        body=body,
+                        provenance_refs=[l0.ref],
+                        metadata=meta,
                     )
+                    if msg_type in _IOS_MEDIA and "MesLocalID" in keys and isinstance(local_id, int):
+                        attachment = media.attachment(msg_type, acct_hash, chat_md5, local_id, message)
+                        if attachment:
+                            emit(attachment)
+                            message.attachment_refs.append(attachment.id)
+                    emit(message)
         finally:
             conn.close()
 
