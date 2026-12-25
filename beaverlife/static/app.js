@@ -67,24 +67,35 @@ function buildPrompt(src) {
   return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data. Keep existing pipelines separate.`;
 }
 
-function renderPipelineStatus(pipe) {
-  if (pipe.category === "failed") {
-    return { html: "Failed", cls: "err" };
+function importSummary(pipe, source) {
+  const parts = [];
+  if (source?.pipeline_count === 1 && source.l1_count > 0) {
+    parts.push(countHtml(source.l1_count) + (source.l1_count === 1 ? " record" : " records"));
+  } else if (pipe.l0_count > 0) {
+    parts.push(countHtml(pipe.l0_count) + (pipe.l0_count === 1 ? " archive" : " archives"));
   }
-  if (pipe.category === "running") {
-    return { html: "Running · " + esc(pipe.progress), cls: "active" };
-  }
-  if (pipe.category === "idle") {
-    const label = pipe.state === "live_done" ? "Synced" : "Completed";
-    const sizeNote = (pipe.l0_count > 0 && pipe.l0_bytes > 0) ? " · " + esc(fmtBytes(pipe.l0_bytes)) : "";
-    return { html: label + sizeNote, cls: "ok" };
-  }
-  return { html: "In progress · " + esc(pipe.progress), cls: "active" };
+  if (pipe.l0_bytes > 0) parts.push(fmtBytes(pipe.l0_bytes));
+  return parts.join(" · ");
 }
 
-function renderPipelineCard(pipe, expanded) {
+function renderPipelineStatus(pipe, steps) {
+  if (pipe.category === "failed") return '<span class="status err">Failed</span>';
+  if (pipe.category === "idle") {
+    return `<span class="status ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+  }
+  const current = steps.find(step => step.status === "waiting" || step.status === "running");
+  const label = current?.label || (pipe.category === "running" ? "Running" : "In progress");
+  const segments = steps.map(step => `<i class="${esc(step.status)}"></i>`).join("");
+  return `
+    <span class="status active">
+      ${esc(label)}${pipe.progress ? " · " + esc(pipe.progress) : ""}
+      ${segments ? `<span class="step-track" aria-hidden="true">${segments}</span>` : ""}
+    </span>`;
+}
+
+function renderPipelineCard(pipe, source, expanded) {
   const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
-  const st = renderPipelineStatus(pipe);
+  const summary = importSummary(pipe, source);
   const stepsHtml = steps.map((step, i) => {
     const rawStatus = String(step.status || "pending");
     const badge = rawStatus === "done"
@@ -104,8 +115,11 @@ function renderPipelineCard(pipe, expanded) {
       <details data-pipeline="${esc(pipe.pipeline_id)}" ${expanded ? "open" : ""}>
         <summary>
           ${renderSourceIcon(pipe)}
-          <strong class="src-meta">${title}</strong>
-          <span class="status ${st.cls}">${st.html}</span>
+          <span class="src-meta">
+            <strong>${title}</strong>
+            ${summary ? `<span class="src-stats">${summary}</span>` : ""}
+          </span>
+          ${renderPipelineStatus(pipe, steps)}
         </summary>
         <div class="sm-steps">${stepsHtml}</div>
       </details>
@@ -185,7 +199,8 @@ function render(snap) {
 
   const connected = document.getElementById("connected-sources");
   const expanded = new Set(Array.from(connected.querySelectorAll("details[open]"), el => el.dataset.pipeline));
-  connected.innerHTML = pipelines.map(p => renderPipelineCard(p, expanded.has(p.pipeline_id))).join("");
+  const sources = new Map(list.map(src => [src.source, src]));
+  connected.innerHTML = pipelines.map(p => renderPipelineCard(p, sources.get(p.source), expanded.has(p.pipeline_id))).join("");
 
   const picker = document.getElementById("add-source");
   if (!snapshot) picker.open = !pipelines.length;
