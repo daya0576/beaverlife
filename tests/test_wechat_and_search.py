@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import zipfile
 
+from beaverlife.core.activity import ActivityCache
 from beaverlife.core.kernel import Kernel
 from beaverlife.extensions import register_builtin_extensions
 
@@ -600,6 +601,13 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 ios, desktop = kernel.connection_activity(backup_day)
                 self.assertIn("Message", ios["counts"])
                 self.assertEqual(desktop["counts"], {})
+
+                cache = ActivityCache()
+                for platform, card in (("iOS", history), ("macOS", live)):
+                    scope = kernel.connection_scope("wechat-1", platform)
+                    stats = cache.statistics(kernel.home, scope=scope)
+                    self.assertEqual(stats.totals["wechat"], card["flow"]["l1_by_type"])
+                    self.assertEqual(stats.daily["wechat"]["Message"].get(live_day, 0), int(platform == "macOS"))
 
                 # A second account can still open an independent wechat-2 pipeline (1:N)
                 p_wx2 = kernel.start_pipeline("wechat", {"label": "WeChat · Account 2"})

@@ -576,6 +576,17 @@ class Kernel:
             and (not kinds or archives[ref]["kind"] in kinds)
         }
 
+    def connection_scope(self, pipeline_id: str, platform: str) -> tuple[str, frozenset[str]]:
+        """Resolve the same archive ownership as the daily connection table."""
+        row = self.store.get_pipeline(pipeline_id)
+        if row and (ext := self._sources.get(row.source)):
+            pipe = self._project_pipeline(ext, row)
+            for card in project_connections(ext, pipe):
+                if card["platform"] == platform:
+                    archives = self.store.processed_archives(row.source)
+                    return row.source, frozenset(self._connection_refs(pipe, card, archives))
+        raise ValidationError("Unknown connection")
+
     def connection_activity(self, day: str) -> list[dict[str, Any]]:
         """Return counts only, using the same archive ownership as Data Flow."""
         result = []

@@ -47,10 +47,10 @@ class ActivityCache:
     def get(self, home: Path) -> DailyCounts:
         return self.statistics(home).calendar
 
-    def statistics(self, home: Path) -> Statistics:
+    def statistics(self, home: Path, *, scope: tuple[str, frozenset[str]] | None = None) -> Statistics:
         db = home / "core.db"
         with self._lock:
-            key = (db, _revision(db), _revision(home / "core.db-wal"))
+            key = (db, _revision(db), _revision(home / "core.db-wal"), scope)
             if key[1] is None:
                 return Statistics()
             if key == self._key:
@@ -59,9 +59,18 @@ class ActivityCache:
             stats = Statistics()
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                 conn.execute("PRAGMA temp_store=MEMORY")
+                where, args = "", ()
+                if scope is not None:
+                    source, refs = scope
+                    # A record may have several matching archive refs. Count it only once.
+                    where = """WHERE source = ? AND EXISTS (
+                        SELECT 1 FROM json_each(provenance_json)
+                        WHERE value IN (SELECT value FROM json_each(?))
+                    )"""
+                    args = (source, json.dumps(list(refs)))
                 for source, kind, day, count in conn.execute(
                     f"SELECT source, type, {_LOCAL_DAY} AS day, count(*) "
-                    "FROM l1_primitives GROUP BY source, type, day"
+                    f"FROM l1_primitives {where} GROUP BY source, type, day", args,
                 ):
                     totals = stats.totals.setdefault(source, {})
                     totals[kind] = totals.get(kind, 0) + count

@@ -105,6 +105,11 @@ def test_statistics_only_exposes_counts(library):
             assert stats["daily"]["immich"]["Media"]["2024-02-29"] == 1
             assert stats["totals"]["immich"] == {"Media": 2, "Entity": 1}
             assert "bridge.jpg" not in json.dumps(stats)
+        with urlopen(base + "/api/statistics?pipeline=immich-1&platform=Web") as response:
+            assert json.load(response) == stats
+        with pytest.raises(HTTPError) as err:
+            urlopen(base + "/api/statistics?pipeline=immich-1&platform=other")
+        assert err.value.code == 400
         with urlopen(base + "/api/statistics/connections?day=2024-02-29") as response:
             row, = json.load(response)
             assert row == {"source": "immich", "pipeline_id": "immich-1", "title": "Immich",

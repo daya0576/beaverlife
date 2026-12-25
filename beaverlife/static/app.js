@@ -413,13 +413,14 @@ function render(snap) {
   );
   flow.update(list, byType, rows);
   renderConnections(rows, sources);
+  calendar.setConnections(rows, sources);
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }
 
 const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const samples = samplePanel();
-const calendar = activityCalendar(PRIMITIVE_ICONS, getJson);
+const calendar = activityCalendar(PRIMITIVE_ICONS, getJson, refreshStatistics);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
 const activityError = document.getElementById("activity-error");
@@ -447,12 +448,14 @@ async function getJson(path) {
 async function refreshStatistics() {
   if (!catalog || document.documentElement.dataset.tab !== "statistics") return;
   const current = catalog;
+  const query = calendar.query();
   try {
-    const statistics = await getJson("/api/statistics");
-    if (current !== catalog) return;
+    const statistics = await getJson("/api/statistics" + query);
+    if (current !== catalog || query !== calendar.query()) return;
     calendar.update(statistics, current);
     activityError.hidden = true;
   } catch {
+    if (current !== catalog || query !== calendar.query()) return;
     activityError.hidden = false;
     activityError.textContent = "Could not load statistics. Retrying…";
   }
