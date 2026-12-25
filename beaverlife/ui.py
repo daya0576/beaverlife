@@ -18,6 +18,8 @@ from beaverlife.core.extension import (
     BaseExtension,
     SourceExtension,
     TransformExtension,
+    ViewExtension,
+    project_source_steps,
 )
 from beaverlife.core.kernel import Kernel, resolve_home
 from beaverlife.core.models import ValidationError
@@ -33,6 +35,7 @@ class _CatalogCollector:
     def __init__(self) -> None:
         self.sources: dict[str, SourceExtension] = {}
         self.transforms_by_source: dict[str, list[TransformExtension]] = {}
+        self.views: list[ViewExtension] = []
 
     def register(self, ext: BaseExtension) -> None:
         if isinstance(ext, SourceExtension):
@@ -43,6 +46,8 @@ class _CatalogCollector:
                 if item.startswith("L0:"):
                     src = item.split(":", 1)[1]
                     self.transforms_by_source.setdefault(src, []).append(ext)
+        elif isinstance(ext, ViewExtension):
+            self.views.append(ext)
 
 
 class _ReadOnlySourceContextStub:
@@ -84,8 +89,24 @@ def build_snapshot(
             )
             transforms = collector.transforms_by_source.get(source_name, [])
             pipeline = [
-                {"name": ext.name, "version": ext.version},
-                *[{"name": t.name, "version": t.version} for t in transforms],
+                {"name": ext.name, "input": ext.inputs[0], "output": ext.output, "version": ext.version},
+                *[
+                    {"name": t.name, "input": t.inputs[0], "output": t.output, "version": t.version}
+                    for t in transforms
+                ],
+                *(
+                    [
+                        {
+                            "name": v.name,
+                            "input": ", ".join(v.inputs),
+                            "output": v.output,
+                            "version": v.version,
+                        }
+                        for v in collector.views
+                    ]
+                    if transforms
+                    else []
+                ),
             ]
             sources.append(
                 {
@@ -99,6 +120,12 @@ def build_snapshot(
                     "progress": view.progress,
                     "hint": view.hint,
                     "actions": [a.to_dict() for a in view.actions],
+                    "steps": project_source_steps(
+                        ext,
+                        state=ext.initial_state,
+                        category=view.category,
+                        has_data=False,
+                    ),
                     "l0_count": 0,
                     "l0_bytes": 0,
                     "l1_count": 0,
@@ -211,9 +238,21 @@ def render_welcome_markdown(
     )
 
     if target_src is not None:
+        step_chain = " -> ".join(
+            f"{s['label']} ({s['status']})" for s in target_src.get("steps", [])
+        )
+        flow_chain = " -> ".join(
+            f"{p['name']}@{p['version']}" for p in target_src.get("pipeline", [])
+        )
         lines.extend(
             [
                 f"- **Source:** `{src_id}` ({target_src['description']})",
+                f"- **Pipeline:** `{flow_chain}`" if flow_chain else f"- **Source ID:** `{src_id}`",
+                *(
+                    [f"- **State machine:** {step_chain}"]
+                    if step_chain
+                    else []
+                ),
                 f"- **Current state:** `{target_src['state']}` (`{target_src['category']}`, progress `{target_src['progress']}`)",
                 f"- **Current hint:** {target_src['hint']}",
                 "",
@@ -381,6 +420,21 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .status.err{color:var(--err)}
 .src-desc{margin:0;color:var(--muted);font-size:13.5px}
 
+.sm-box{margin:0 0 13px;padding:11px 13px;border:1px solid var(--border-soft);border-radius:7px;background:#fcfcfd}
+.sm-steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.sm-step{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dim);padding:3px 9px 3px 6px;border-radius:999px;border:1px solid transparent;font-variant-numeric:tabular-nums}
+.sm-dot{width:17px;height:17px;border-radius:50%;display:inline-grid;place-items:center;font-size:10.5px;font-weight:600;border:1px solid var(--border);color:var(--dim);background:var(--surface);flex-shrink:0}
+.sm-step.done{color:var(--fg)}
+.sm-step.done .sm-dot{border-color:rgba(21,128,61,.35);background:rgba(21,128,61,.09);color:var(--ok)}
+.sm-step.waiting,.sm-step.running{color:var(--fg);font-weight:500;background:var(--surface);border-color:var(--border)}
+.sm-step.waiting .sm-dot,.sm-step.running .sm-dot{border-color:var(--fg);background:var(--fg);color:var(--surface)}
+.sm-step.failed{color:var(--err);font-weight:500;background:rgba(185,28,28,.04);border-color:rgba(185,28,28,.25)}
+.sm-step.failed .sm-dot{border-color:var(--err);background:var(--err);color:var(--surface)}
+.sm-arrow{color:var(--border);font-size:12px;user-select:none}
+.sm-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 16px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);font-size:11.5px;color:var(--dim)}
+.sm-flow{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}
+.sm-state{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:nowrap}
+
 .prompt-row{display:flex;align-items:center;gap:10px;background:var(--code-bg);border:1px solid var(--border-soft);padding:8px 9px 8px 12px;border-radius:6px}
 .prompt-text{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
 .copy-btn{flex-shrink:0;border:1px solid var(--border);background:var(--surface);color:var(--fg);font:500 12px/1 inherit;padding:7px 12px;border-radius:5px;cursor:pointer}
@@ -520,6 +574,41 @@ function buildPrompt(snap, src) {
   return "Read " + url + " and help me import my " + (src.title || src.source) + " data.";
 }
 
+function renderPipelineBox(snap, src) {
+  const steps = Array.isArray(src.steps) ? src.steps : [];
+  const pipe = Array.isArray(src.pipeline) ? src.pipeline : [];
+  if (!steps.length && !pipe.length) return "";
+
+  const stepsHtml = steps.map((step, i) => {
+    const rawStatus = snap.initialized ? String(step.status || "pending") : "pending";
+    const badge = rawStatus === "done"
+      ? "&#10003;"
+      : (rawStatus === "failed" ? "!" : String(i + 1));
+    const sep = i < steps.length - 1 ? '<span class="sm-arrow" aria-hidden="true">&rarr;</span>' : "";
+    return (
+      '<span class="sm-step ' + esc(rawStatus) + '">' +
+        '<span class="sm-dot">' + badge + "</span>" +
+        "<span>" + esc(step.label || step.id) + "</span>" +
+      "</span>" + sep
+    );
+  }).join("");
+
+  const flowLabel = pipe.map(p => p.name).filter(Boolean).join(" → ");
+  const stateLabel = snap.initialized
+    ? "state: " + (src.state || "idle") + (src.l0_count > 0 ? " · " + fmtNum(src.l0_count) + " L0 (" + fmtBytes(src.l0_bytes) + ")" : "")
+    : "state: " + (src.state || "uninitialized");
+
+  return (
+    '<div class="sm-box">' +
+      (stepsHtml ? '<div class="sm-steps">' + stepsHtml + "</div>" : "") +
+      '<div class="sm-foot">' +
+        '<span class="sm-flow">' + esc(flowLabel) + "</span>" +
+        '<span class="sm-state">' + esc(stateLabel) + "</span>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
 function describeStatus(snap, src) {
   if (!snap.initialized) {
     return { text: "Not initialized", cls: "" };
@@ -635,6 +724,7 @@ function render(snap) {
                 "</div>" +
                 '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
               "</div>" +
+              renderPipelineBox(snap, src) +
               '<div class="prompt-row">' +
                 '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
                 '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +

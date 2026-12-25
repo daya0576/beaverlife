@@ -21,6 +21,7 @@ from beaverlife.core.extension import (
     TransformExtension,
     ViewContext,
     ViewExtension,
+    project_source_steps,
 )
 from beaverlife.core.models import (
     PrimitiveType,
@@ -401,13 +402,30 @@ class Kernel:
 
     def list_sources(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
+        ordered_views = [v_ext for _, v_ext in self._sort_views(self._views)]
         for source in sorted(self._sources.keys()):
             ext = self._sources[source]
             st = self.status(source)
             transforms = self._transforms_by_source.get(source, [])
             pipeline = [
-                {"name": ext.name, "version": ext.version},
-                *[{"name": t.name, "version": t.version} for t in transforms],
+                {"name": ext.name, "input": ext.inputs[0], "output": ext.output, "version": ext.version},
+                *[
+                    {"name": t.name, "input": t.inputs[0], "output": t.output, "version": t.version}
+                    for t in transforms
+                ],
+                *(
+                    [
+                        {
+                            "name": v.name,
+                            "input": ", ".join(v.inputs),
+                            "output": v.output,
+                            "version": v.version,
+                        }
+                        for v in ordered_views
+                    ]
+                    if transforms
+                    else []
+                ),
             ]
             result.append(
                 {
@@ -421,6 +439,7 @@ class Kernel:
                     "progress": st["progress"],
                     "hint": st["hint"],
                     "actions": st["actions"],
+                    "steps": st["steps"],
                     "l0_count": self.store.count_l0(source),
                     "l0_bytes": self.store.sum_l0_bytes(source),
                     "l1_count": self.store.count_l1(source),
@@ -433,6 +452,7 @@ class Kernel:
     def status(self, source: str) -> dict[str, Any]:
         ext = self._require_source(source)
         row = self._ensure_source_row(source, ext)
+        has_data = self.store.count_l0(source) > 0
         if row.category == "failed":
             actions = self._failure_actions(ext, row)
             return {
@@ -450,6 +470,13 @@ class Kernel:
                 ),
                 "data": row.data,
                 "actions": [a.to_dict() for a in actions],
+                "steps": project_source_steps(
+                    ext,
+                    state=row.state,
+                    category="failed",
+                    failed_from_state=row.failed_from_state,
+                    has_data=has_data,
+                ),
             }
 
         ctx = self._make_source_ctx(source, dict(row.data))
@@ -465,6 +492,12 @@ class Kernel:
             "hint": view.hint,
             "data": row.data,
             "actions": [a.to_dict() for a in view.actions],
+            "steps": project_source_steps(
+                ext,
+                state=row.state,
+                category=view.category,
+                has_data=has_data,
+            ),
         }
 
     def act(self, source: str, action: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:

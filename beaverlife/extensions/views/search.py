@@ -130,7 +130,7 @@ class SearchView(ViewExtension):
 
     def run(self, ctx: ViewContext) -> None:
         entity_labels: dict[str, list[str]] = {}
-        for ent in ctx.iter_l1(type_filter="Entity"):
+        for ent in ctx.iter_l1(type_filter="Entity", ordered=False):
             if isinstance(ent, Entity):
                 labels = [ent.name, ent.account, *ent.aliases]
                 entity_labels[ent.id] = [x for x in labels if x]
@@ -138,13 +138,14 @@ class SearchView(ViewExtension):
 
         conn = self._open_db(ctx)
         try:
+            conn.execute("PRAGMA synchronous=NORMAL")
             with conn:
                 conn.executescript(
                     """
                     DROP TABLE IF EXISTS search_items;
                     DROP TABLE IF EXISTS search_fts;
                     CREATE TABLE search_items (
-                        rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                        rowid INTEGER PRIMARY KEY,
                         id TEXT NOT NULL UNIQUE,
                         type TEXT NOT NULL,
                         source TEXT NOT NULL,
@@ -152,9 +153,6 @@ class SearchView(ViewExtension):
                         entities_lower TEXT NOT NULL,
                         display_text TEXT NOT NULL
                     );
-                    CREATE INDEX idx_search_type ON search_items(type);
-                    CREATE INDEX idx_search_source ON search_items(source);
-                    CREATE INDEX idx_search_time ON search_items(time);
                     CREATE VIRTUAL TABLE search_fts USING fts5(
                         seg_text,
                         content='',
@@ -162,7 +160,11 @@ class SearchView(ViewExtension):
                     );
                     """
                 )
-                for item in ctx.iter_l1():
+                item_batch: list[tuple[Any, ...]] = []
+                fts_batch: list[tuple[int, str]] = []
+                next_rowid = 1
+
+                for item in ctx.iter_l1(ordered=False):
                     display_text, ent_tokens = _extract_indexable_fields(item, entity_labels)
                     extra_blob = display_text
                     if isinstance(item, Document) and item.structure:
@@ -170,24 +172,56 @@ class SearchView(ViewExtension):
                     elif isinstance(item, Message):
                         extra_blob = f"{display_text} {' '.join(ent_tokens)} {item.thread}"
 
-                    cur = conn.execute(
-                        """
-                        INSERT INTO search_items (id, type, source, time, entities_lower, display_text)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
+                    rid = next_rowid
+                    next_rowid += 1
+                    item_batch.append(
                         (
+                            rid,
                             item.id,
                             item.type,
                             item.source,
                             item.time,
                             "\n".join(t.lower() for t in ent_tokens),
                             display_text,
-                        ),
+                        )
                     )
-                    conn.execute(
+                    fts_batch.append((rid, segment_for_index(extra_blob)))
+
+                    if len(item_batch) >= 5000:
+                        conn.executemany(
+                            """
+                            INSERT INTO search_items (rowid, id, type, source, time, entities_lower, display_text)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            item_batch,
+                        )
+                        conn.executemany(
+                            "INSERT INTO search_fts (rowid, seg_text) VALUES (?, ?)",
+                            fts_batch,
+                        )
+                        item_batch.clear()
+                        fts_batch.clear()
+
+                if item_batch:
+                    conn.executemany(
+                        """
+                        INSERT INTO search_items (rowid, id, type, source, time, entities_lower, display_text)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        item_batch,
+                    )
+                    conn.executemany(
                         "INSERT INTO search_fts (rowid, seg_text) VALUES (?, ?)",
-                        (cur.lastrowid, segment_for_index(extra_blob)),
+                        fts_batch,
                     )
+
+                conn.executescript(
+                    """
+                    CREATE INDEX idx_search_type ON search_items(type);
+                    CREATE INDEX idx_search_source ON search_items(source);
+                    CREATE INDEX idx_search_time ON search_items(time);
+                    """
+                )
         finally:
             conn.close()
 

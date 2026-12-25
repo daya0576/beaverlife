@@ -85,7 +85,7 @@ def _format_welcome_text(payload: dict[str, Any]) -> str:
         for src in sources:
             tag = "uninitialized" if not payload["initialized"] else f"{src['category']} {src['progress']}"
             lines.append(
-                f"  {src['source']:<10} [{tag}] "
+                f"  {src['source']:<12} [{tag}] "
                 f"state={src['state']} ({src['l0_count']} L0, {src['l1_count']} L1)"
             )
 

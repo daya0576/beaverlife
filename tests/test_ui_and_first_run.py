@@ -47,7 +47,11 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertEqual(welcome["origin"], "uninitialized")
             self.assertFalse((fake_home / ".beaverlife").exists())
             self.assertEqual(welcome["sources"][0]["source"], "wechat")
-            self.assertEqual(welcome["sources"][0]["title"], "WeChat")
+            self.assertEqual(welcome["sources"][0]["title"], "WeChat History")
+            self.assertEqual(welcome["sources"][1]["source"], "wechat-live")
+            self.assertEqual(welcome["sources"][1]["title"], "WeChat Live")
+            self.assertEqual(len(welcome["sources"][0]["steps"]), 4)
+            self.assertEqual(len(welcome["sources"][1]["steps"]), 4)
 
             # 2. Start minimal Web UI against uninitialized config
             old_home = os.environ.get("HOME")
@@ -65,7 +69,9 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn("<title>Life Tracker</title>", html)
                 self.assertIn("Life Tracker", html)
                 self.assertIn("Data Sources", html)
-                self.assertIn("WeChat", html)
+                self.assertIn("WeChat History", html)
+                self.assertIn("WeChat Live", html)
+                self.assertIn("sm-box", html)
                 self.assertIn("/welcome/", html)
 
                 with urlopen(f"{base}/api/sources") as resp:
@@ -81,6 +87,12 @@ class UiAndFirstRunTest(unittest.TestCase):
                     md_first = resp.read().decode("utf-8")
                 self.assertIn("First run — storage directory has NOT been initialized yet.", md_first)
                 self.assertIn('beaverlife init "<data_dir>"', md_first)
+                self.assertIn("State machine:", md_first)
+
+                with urlopen(f"{base}/welcome/wechat-live.md") as resp:
+                    md_live = resp.read().decode("utf-8")
+                self.assertIn("WeChat Live Ingestion Guide", md_live)
+                self.assertIn("Desktop Login", md_live)
 
                 with self.assertRaises(HTTPError) as ctx:
                     urlopen(f"{base}/welcome/nonexistent.md")

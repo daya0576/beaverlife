@@ -315,7 +315,62 @@ def primitive_from_row(
     payload: dict[str, Any],
     provenance_refs: list[str],
     metadata: dict[str, Any],
+    validate: bool = True,
 ) -> Primitive:
+    if not validate:
+        if type_name == "Message":
+            obj = object.__new__(Message)
+            obj.id = id
+            obj.source = source
+            obj.time = time or ""
+            obj.thread = payload["thread"]
+            obj.sender = payload["sender"]
+            obj.recipients = list(payload.get("recipients", []))
+            obj.body = payload.get("body", "")
+            obj.attachment_refs = list(payload.get("attachment_refs", []))
+            obj.provenance_refs = provenance_refs
+            obj.metadata = metadata
+            obj.type = "Message"
+            return obj
+        if type_name == "Document":
+            obj_doc = object.__new__(Document)
+            obj_doc.id = id
+            obj_doc.source = source
+            obj_doc.time = time or ""
+            obj_doc.title = payload.get("title", "")
+            obj_doc.text = payload.get("text", "")
+            obj_doc.structure = dict(payload.get("structure", {}))
+            obj_doc.provenance_refs = provenance_refs
+            obj_doc.metadata = metadata
+            obj_doc.type = "Document"
+            return obj_doc
+        if type_name == "Media":
+            obj_med = object.__new__(Media)
+            obj_med.id = id
+            obj_med.source = source
+            obj_med.time = time or ""
+            obj_med.external_ref = payload["external_ref"]
+            obj_med.caption = payload.get("caption", "")
+            obj_med.place = payload.get("place")
+            obj_med.mime_type = payload.get("mime_type")
+            obj_med.provenance_refs = provenance_refs
+            obj_med.metadata = metadata
+            obj_med.type = "Media"
+            return obj_med
+        if type_name == "Entity":
+            obj_ent = object.__new__(Entity)
+            obj_ent.id = id
+            obj_ent.source = source
+            obj_ent.time = time
+            obj_ent.name = payload["name"]
+            obj_ent.account = payload["account"]
+            obj_ent.aliases = list(payload.get("aliases", []))
+            obj_ent.kind = payload.get("kind", "person")
+            obj_ent.provenance_refs = provenance_refs
+            obj_ent.metadata = metadata
+            obj_ent.type = "Entity"
+            return obj_ent
+
     if type_name == "Message":
         return Message(
             id=id,

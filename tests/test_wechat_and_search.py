@@ -360,6 +360,152 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
             finally:
                 kernel.close()
 
+    def test_skip_to_import_manifest_zip_and_wechat_live_pipeline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+
+            # Build an ios_manifest_zip (Manifest.db + <fid[:2]>/<fid> + summary.json)
+            acct_hash = "bb3ca14782fecd78215ce06534d53287"
+            carol_wxid = "25984981111111111@openim"
+            carol_md5 = hashlib.md5(carol_wxid.encode("utf-8")).hexdigest()
+            fid_contact = "aa" + "1" * 38
+            fid_msg = "bb" + "2" * 38
+            fid_img = "cc" + "3" * 38
+
+            man_db = root / "Manifest.db"
+            mconn = sqlite3.connect(man_db)
+            try:
+                with mconn:
+                    mconn.execute("CREATE TABLE Files (fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
+                    mconn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_contact, f"Documents/{acct_hash}/DB/WCDB_Contact.sqlite"),
+                    )
+                    mconn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_msg, f"Documents/{acct_hash}/DB/MM.sqlite"),
+                    )
+                    mconn.execute(
+                        "INSERT INTO Files VALUES (?, 'AppDomain-com.tencent.xin', ?, 1)",
+                        (fid_img, f"Documents/{acct_hash}/Img/scan.png"),
+                    )
+            finally:
+                mconn.close()
+
+            contact_db = root / "WCDB_Contact.sqlite"
+            cconn = sqlite3.connect(contact_db)
+            try:
+                with cconn:
+                    cconn.execute("CREATE TABLE OpenIMContact (userName TEXT, dbContactRemark BLOB)")
+                    cconn.execute(
+                        "INSERT INTO OpenIMContact VALUES (?, ?)",
+                        (carol_wxid, b"\x0a\x05Carol\x1a\x0aCarol Work"),
+                    )
+            finally:
+                cconn.close()
+
+            mm_db = root / "MM.sqlite"
+            sconn = sqlite3.connect(mm_db)
+            try:
+                with sconn:
+                    sconn.execute(
+                        f"CREATE TABLE Chat_{carol_md5} ("
+                        "MesLocalID INTEGER PRIMARY KEY, MesSvrID INTEGER, "
+                        "CreateTime INTEGER, Message BLOB, Type INTEGER, Des INTEGER)"
+                    )
+                    app_xml = (
+                        "<msg><appmsg><type>57</type><title>Approved architecture doc</title>"
+                        "<refermsg><displayname>Carol</displayname><content>ADR-0004 review</content></refermsg>"
+                        "</appmsg></msg>"
+                    )
+                    sconn.execute(
+                        f"INSERT INTO Chat_{carol_md5} VALUES (?, ?, ?, ?, ?, ?)",
+                        (1, 77001, 1766500000, app_xml, 49, 0),
+                    )
+            finally:
+                sconn.close()
+
+            manifest_zip = root / "WeChat.zip"
+            png_bytes = b"\x89PNG\r\n\x1a\nSCAN_PNG"
+            with zipfile.ZipFile(manifest_zip, "w") as zf:
+                zf.write(man_db, arcname="Manifest.db")
+                zf.writestr(
+                    "summary.json",
+                    json.dumps({"rows": 1, "range": ["2025-12-23T00:00:00+08:00", "2025-12-24T00:00:00+08:00"]}),
+                )
+                zf.write(contact_db, arcname=f"{fid_contact[:2]}/{fid_contact}")
+                zf.write(mm_db, arcname=f"{fid_msg[:2]}/{fid_msg}")
+                zf.writestr(f"{fid_img[:2]}/{fid_img}", png_bytes)
+
+            # Build fake desktop xwechat_files for wechat-live
+            xwechat = root / "xwechat_files" / "acct_01" / "db_storage" / "message"
+            xwechat.mkdir(parents=True)
+            (xwechat / "message_0.db").write_bytes(b"\x3a\x5d\x65\x69ENCRYPTED_HEADER_BYTES_123456")
+
+            live_jsonl = root / "live_inc.jsonl"
+            live_jsonl.write_text(
+                json.dumps(
+                    {
+                        "id": "live_1",
+                        "time": "2026-12-25T12:00:00Z",
+                        "thread": "wxid_dave",
+                        "sender": "wxid_dave",
+                        "sender_name": "Dave",
+                        "body": "Incremental live desktop sync working",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            kernel = Kernel(home)
+            try:
+                register_builtin_extensions(kernel)
+
+                # Direct jump to step 3/3 await_import
+                jumped = kernel.act("wechat", "skip_to_import", {"zip_path": str(manifest_zip)})
+                self.assertEqual(jumped["state"], "await_import")
+                self.assertEqual(jumped["progress"], "3/3")
+                self.assertEqual(
+                    [s["status"] for s in jumped["steps"]],
+                    ["done", "done", "waiting", "pending"],
+                )
+
+                # Import saved zip_path without repeating parameter
+                done_hist = kernel.act("wechat", "import_zip")
+                self.assertEqual(done_hist["state"], "done")
+                self.assertEqual([s["status"] for s in done_hist["steps"]], ["done", "done", "done", "done"])
+
+                # Search OpenIM contact + quoted XML message
+                hits = kernel.call_tool("search", query="ADR-0004", entity="Carol Work")
+                self.assertEqual([h["id"] for h in hits], ["wechat:msg:svr_77001"])
+
+                # Resolve binary inside ios_manifest_zip by logical relativePath
+                l0_ref = kernel.store.list_l0("wechat")[0].ref
+                raw_img, img_mime = kernel.resolve_blob(f"{l0_ref}#Documents/{acct_hash}/Img/scan.png")
+                self.assertEqual(raw_img, png_bytes)
+                self.assertEqual(img_mime, "image/png")
+
+                # Drive wechat-live state machine: 1/3 -> 2/3 -> 3/3 -> done
+                live_s1 = kernel.act("wechat-live", "check_client", {"wechat_dir": str(root / "xwechat_files")})
+                self.assertEqual(live_s1["state"], "await_db_key")
+                self.assertEqual(live_s1["progress"], "2/3")
+
+                kernel.credentials.set("wechat-live", "db_key", "a" * 64)
+                live_s2 = kernel.act("wechat-live", "verify_key")
+                self.assertEqual(live_s2["state"], "await_sync")
+                self.assertEqual(live_s2["progress"], "3/3")
+
+                live_done = kernel.act("wechat-live", "import_sync", {"sync_path": str(live_jsonl)})
+                self.assertEqual(live_done["state"], "done")
+                self.assertEqual(live_done["category"], "idle")
+
+                live_hits = kernel.call_tool("search", query="Incremental live desktop", source="wechat-live")
+                self.assertEqual([h["id"] for h in live_hits], ["wechat-live:msg:live_1"])
+            finally:
+                kernel.close()
+
 
 if __name__ == "__main__":
     unittest.main()

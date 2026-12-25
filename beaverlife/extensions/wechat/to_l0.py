@@ -9,7 +9,9 @@ import json
 import mimetypes
 from pathlib import Path, PurePosixPath
 import plistlib
+import shutil
 import sqlite3
+import tempfile
 import time
 from typing import Any
 from urllib.parse import quote
@@ -21,12 +23,14 @@ from beaverlife.core.extension import (
     SourceContext,
     SourceExtension,
     StateView,
+    StepSpec,
 )
 from beaverlife.core.models import L0Record
 
 IOS_WECHAT_MANIFEST = "ios_wechat_manifest.json"
+IOS_BACKUP_MANIFEST_DB = "Manifest.db"
 JSON_MANIFESTS = ("messages.json", "messages.jsonl")
-ALL_MANIFESTS = (*JSON_MANIFESTS, IOS_WECHAT_MANIFEST)
+ALL_MANIFESTS = (*JSON_MANIFESTS, IOS_WECHAT_MANIFEST, IOS_BACKUP_MANIFEST_DB)
 
 
 def default_ios_backup_root() -> Path:
@@ -328,11 +332,71 @@ def validate_wechat_zip(zip_path: str | Path) -> dict[str, Any]:
                 "backup_time": meta.get("backup_time"),
             }
 
+        man_db_member, man_db_prefix = find_zip_member(zf, (IOS_BACKUP_MANIFEST_DB,))
+        if man_db_member is not None:
+            file_set = set(all_files)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                man_path = Path(tmp_dir) / "Manifest.db"
+                with zf.open(man_db_member) as src_f, man_path.open("wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+                ro_uri = f"file:{quote(str(man_path))}?mode=ro"
+                conn = sqlite3.connect(ro_uri, uri=True)
+                try:
+                    flag_clause = " AND flags = 1" if _manifest_has_flags_column(conn) else ""
+                    db_rows = conn.execute(
+                        f"SELECT fileID, relativePath FROM Files WHERE domain = 'AppDomain-com.tencent.xin'{flag_clause} "
+                        "AND (relativePath LIKE '%/DB/MM.sqlite' OR relativePath LIKE '%/DB/message_%.sqlite')"
+                    ).fetchall()
+                except sqlite3.Error as exc:
+                    raise IngestionError(
+                        f"Unable to query Manifest.db inside zip archive: {exc}",
+                        sample={"sqlite_error": type(exc).__name__},
+                    ) from exc
+                finally:
+                    conn.close()
+
+            present_dbs = [
+                rel
+                for fid, rel in db_rows
+                if isinstance(fid, str)
+                and len(fid) >= 3
+                and isinstance(rel, str)
+                and rel.endswith(".sqlite")
+                and f"{man_db_prefix}{fid[:2]}/{fid}" in file_set
+            ]
+            if not present_dbs:
+                raise IngestionError(
+                    "iOS Manifest.db archive contains no MM.sqlite or message_*.sqlite shards",
+                    sample={"entry_count": len(all_files), "manifest_db_rows": len(db_rows), "sqlite_count": 0},
+                )
+
+            result_meta: dict[str, Any] = {
+                "archive_kind": "ios_manifest_zip",
+                "manifest_member": man_db_member,
+                "archive_prefix": man_db_prefix,
+                "entry_count": len(all_files),
+                "sqlite_count": len(present_dbs),
+            }
+            summary_member = f"{man_db_prefix}summary.json"
+            if summary_member in file_set:
+                try:
+                    summary = json.loads(zf.read(summary_member).decode("utf-8"))
+                    if isinstance(summary, dict):
+                        rng = summary.get("range")
+                        if isinstance(rng, list) and len(rng) == 2:
+                            result_meta["covered_from"] = str(rng[0])
+                            result_meta["covered_until"] = str(rng[1])
+                        if isinstance(summary.get("rows"), int):
+                            result_meta["message_rows"] = summary["rows"]
+                except Exception:
+                    pass
+            return result_meta
+
         member, prefix = find_zip_member(zf, JSON_MANIFESTS)
         if member is None:
             preview = [PurePosixPath(n).name for n in all_files[:8]]
             raise IngestionError(
-                "WeChat archive must contain messages.json, messages.jsonl, or ios_wechat_manifest.json",
+                "WeChat archive must contain messages.json, messages.jsonl, ios_wechat_manifest.json, or Manifest.db",
                 sample={"entry_count": len(all_files), "sample_filenames": preview},
             )
 
@@ -398,12 +462,18 @@ class WechatToL0(SourceExtension):
     name = "wechat -> L0"
     input = "source:wechat"
     output = "L0:wechat"
-    version = "0.1.0"
-    title = "WeChat"
-    description = "Chats, contacts, and media from an unencrypted macOS iPhone backup or JSON archive."
+    version = "0.2.0"
+    title = "WeChat History"
+    description = "Full chat history, contacts, and media from an unencrypted iPhone backup or exported WeChat archive."
     icon = "wechat"
     group = "Message"
     initial_state = "await_iphone_backup"
+    steps = (
+        StepSpec("await_iphone_backup", "iPhone Backup"),
+        StepSpec("await_zip_export", "Export Archive"),
+        StepSpec("await_import", "Import Archive", states=("await_import", "storing")),
+        StepSpec("done", "Completed"),
+    )
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
         match state:
@@ -413,8 +483,9 @@ class WechatToL0(SourceExtension):
                     progress="1/3",
                     hint=(
                         "Guide the user to connect iPhone to Mac and run an unencrypted local backup in Finder "
-                        "(or pass backup_dir pointing to a backup folder on external SSD). Once finished, call check_backup. "
-                        "If the user already has an exported WeChat zip, call import_zip directly."
+                        "(or pass backup_dir pointing to a backup folder on external SSD), then call check_backup. "
+                        "If the user already completed the backup and exported a WeChat zip, call skip_to_import "
+                        "or import_zip directly."
                     ),
                     actions=[
                         ActionSpec(
@@ -423,8 +494,13 @@ class WechatToL0(SourceExtension):
                             params={"backup_dir": "Optional path to MobileSync/Backup or specific device folder"},
                         ),
                         ActionSpec(
+                            name="skip_to_import",
+                            description="Jump directly to step 3 when a WeChat archive zip is already exported",
+                            params={"zip_path": "Optional local path to exported WeChat zip"},
+                        ),
+                        ActionSpec(
                             name="import_zip",
-                            description="Directly import an already-exported WeChat zip archive",
+                            description="Directly validate and import an already-exported WeChat zip archive",
                             params={"zip_path": "Local path to exported WeChat zip"},
                         ),
                     ],
@@ -438,13 +514,18 @@ class WechatToL0(SourceExtension):
                         f"iOS {data.get('ios_version', '?')}, {data.get('backup_time', '?')}, "
                         f"{data.get('wechat_files', 0)} WeChat files, {data.get('message_dbs', 0)} message DBs "
                         f"at {data.get('backup_path')}). Call export_backup_zip to package WeChat databases directly "
-                        "from this backup into L0, or export via an external tool and call import_zip."
+                        "from this backup into L0, or export via an external tool and call skip_to_import / import_zip."
                     ),
                     actions=[
                         ActionSpec(
                             name="export_backup_zip",
                             description="Package WeChat SQLite databases (and optional media) from verified iPhone backup into L0 zip",
                             params={"include_media": "Optional 'true' or 'false' (default 'false')"},
+                        ),
+                        ActionSpec(
+                            name="skip_to_import",
+                            description="Advance to step 3 to import an externally exported WeChat zip",
+                            params={"zip_path": "Optional local path to exported WeChat zip"},
                         ),
                         ActionSpec(
                             name="import_zip",
@@ -454,6 +535,29 @@ class WechatToL0(SourceExtension):
                         ActionSpec(
                             name="check_backup",
                             description="Re-scan iPhone backup directory after a newer backup",
+                            params={"backup_dir": "Optional path to MobileSync/Backup or device folder"},
+                        ),
+                    ],
+                )
+            case "await_import":
+                saved_zip = data.get("zip_path")
+                zip_hint = f" (staged path: {saved_zip})" if saved_zip else ""
+                return StateView(
+                    category="waiting",
+                    progress="3/3",
+                    hint=(
+                        f"Ready to import exported WeChat archive{zip_hint}. "
+                        "Call import_zip with zip_path to validate, store into L0, and normalize into L1 and search."
+                    ),
+                    actions=[
+                        ActionSpec(
+                            name="import_zip",
+                            description="Validate and import the exported WeChat zip archive into L0 and L1",
+                            params={"zip_path": "Local path to exported WeChat zip (optional if already set)"},
+                        ),
+                        ActionSpec(
+                            name="check_backup",
+                            description="Switch to inspecting a local macOS iPhone backup directory",
                             params={"backup_dir": "Optional path to MobileSync/Backup or device folder"},
                         ),
                     ],
@@ -473,8 +577,13 @@ class WechatToL0(SourceExtension):
                     actions=[
                         ActionSpec(
                             name="start_new_import",
-                            description="Start another one-off WeChat history import",
+                            description="Start another WeChat history import from step 1",
                             params={},
+                        ),
+                        ActionSpec(
+                            name="skip_to_import",
+                            description="Jump directly to step 3 for another exported WeChat zip",
+                            params={"zip_path": "Optional local path to exported WeChat zip"},
                         ),
                         ActionSpec(
                             name="import_zip",
@@ -488,7 +597,7 @@ class WechatToL0(SourceExtension):
 
     def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
         match (state, action):
-            case ("await_iphone_backup" | "await_zip_export", "check_backup"):
+            case ("await_iphone_backup" | "await_zip_export" | "await_import", "check_backup"):
                 info = inspect_ios_wechat_backup(params.get("backup_dir"))
                 ctx.data.update(
                     backup_path=info.backup_path,
@@ -499,6 +608,12 @@ class WechatToL0(SourceExtension):
                     message_dbs=info.message_dbs,
                 )
                 return "await_zip_export"
+
+            case ("await_iphone_backup" | "await_zip_export" | "done", "skip_to_import"):
+                maybe_zip = params.get("zip_path")
+                if isinstance(maybe_zip, str) and maybe_zip.strip():
+                    ctx.data["zip_path"] = str(Path(maybe_zip).expanduser().resolve())
+                return "await_import"
 
             case ("await_zip_export", "export_backup_zip"):
                 backup_path = ctx.data.get("backup_path")
@@ -519,8 +634,8 @@ class WechatToL0(SourceExtension):
                 ctx.data["last_entry_count"] = meta["entry_count"]
                 return "done"
 
-            case ("await_iphone_backup" | "await_zip_export" | "done", "import_zip"):
-                zip_path = params.get("zip_path")
+            case ("await_iphone_backup" | "await_zip_export" | "await_import" | "done", "import_zip"):
+                zip_path = params.get("zip_path") or ctx.data.get("zip_path")
                 if not zip_path or not isinstance(zip_path, str):
                     raise IngestionError(
                         "import_zip requires a non-empty 'zip_path' parameter",
@@ -531,6 +646,7 @@ class WechatToL0(SourceExtension):
                 l0 = ctx.put_l0_file(zip_path, mime_type="application/zip", metadata=meta)
                 ctx.data["last_l0_ref"] = l0.ref
                 ctx.data["last_entry_count"] = meta["entry_count"]
+                ctx.data.pop("zip_path", None)
                 return "done"
 
             case ("done", "start_new_import"):
@@ -559,21 +675,43 @@ class WechatToL0(SourceExtension):
         with zipfile.ZipFile(blob_path, "r") as zf:
             names = set(zf.namelist())
             chosen: str | None = None
+            prefix = str(record.metadata.get("archive_prefix") or "")
             if rel in names:
                 chosen = rel
+            elif prefix and f"{prefix}{rel}" in names:
+                chosen = f"{prefix}{rel}"
             else:
-                prefix = str(record.metadata.get("archive_prefix") or "")
-                if prefix and f"{prefix}{rel}" in names:
-                    chosen = f"{prefix}{rel}"
-                else:
-                    _, detected_prefix = find_zip_member(zf, ALL_MANIFESTS)
-                    if detected_prefix and f"{detected_prefix}{rel}" in names:
-                        chosen = f"{detected_prefix}{rel}"
+                _, detected_prefix = find_zip_member(zf, ALL_MANIFESTS)
+                if detected_prefix and f"{detected_prefix}{rel}" in names:
+                    chosen = f"{detected_prefix}{rel}"
+                    prefix = detected_prefix
+
+            if chosen is None and record.metadata.get("archive_kind") == "ios_manifest_zip":
+                man_member = str(record.metadata.get("manifest_member") or f"{prefix}{IOS_BACKUP_MANIFEST_DB}")
+                if man_member in names:
+                    with tempfile.TemporaryDirectory() as tmp_dir:
+                        man_path = Path(tmp_dir) / "Manifest.db"
+                        with zf.open(man_member) as src_f, man_path.open("wb") as dst_f:
+                            shutil.copyfileobj(src_f, dst_f)
+                        conn = sqlite3.connect(f"file:{quote(str(man_path))}?mode=ro", uri=True)
+                        try:
+                            row = conn.execute(
+                                "SELECT fileID FROM Files WHERE domain = 'AppDomain-com.tencent.xin' AND relativePath = ? LIMIT 1",
+                                (rel,),
+                            ).fetchone()
+                        finally:
+                            conn.close()
+                    if row and isinstance(row[0], str) and len(row[0]) >= 3:
+                        fid = row[0]
+                        cand = f"{prefix}{fid[:2]}/{fid}"
+                        if cand in names:
+                            chosen = cand
+
             if chosen is None:
                 raise IngestionError(
                     f"Attachment {rel!r} not found inside {record.ref}",
                     sample={"requested_inner_path": PurePosixPath(rel).name},
                 )
             data = zf.read(chosen)
-            mime = mimetypes.guess_type(chosen)[0] or "application/octet-stream"
+            mime = mimetypes.guess_type(rel)[0] or mimetypes.guess_type(chosen)[0] or "application/octet-stream"
             return data, mime

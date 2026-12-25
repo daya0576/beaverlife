@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+import ctypes
 from dataclasses import dataclass
 import hashlib
 import json
@@ -12,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 import tempfile
 from typing import Any
 
@@ -27,6 +29,34 @@ from beaverlife.core.models import (
     primitive_payload,
     utc_now_iso,
 )
+
+
+_DARWIN_CLONEFILE: Any = None
+if sys.platform == "darwin":
+    try:
+        _libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        _fn = _libc.clonefile
+        _fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+        _fn.restype = ctypes.c_int
+        _DARWIN_CLONEFILE = _fn
+    except Exception:
+        _DARWIN_CLONEFILE = None
+
+
+def _clone_or_copy_atomic(src: Path, dest: Path) -> None:
+    tmp_path = dest.parent / f".blob-{os.getpid()}-{os.urandom(4).hex()}.tmp"
+    try:
+        if _DARWIN_CLONEFILE is not None:
+            rc = _DARWIN_CLONEFILE(os.fsencode(src), os.fsencode(tmp_path), 0)
+            if rc == 0:
+                os.replace(tmp_path, dest)
+                return
+        shutil.copyfile(src, tmp_path)
+        os.replace(tmp_path, dest)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 @dataclass(slots=True)
@@ -235,15 +265,7 @@ class Store:
         dest = self.l0_blobs_dir / relpath
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists():
-            fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".blob-", suffix=".tmp")
-            os.close(fd)
-            try:
-                shutil.copyfile(path, tmp_name)
-                os.replace(tmp_name, dest)
-            except Exception:
-                if os.path.exists(tmp_name):
-                    os.unlink(tmp_name)
-                raise
+            _clone_or_copy_atomic(path, dest)
 
         guessed_mime = mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         record = L0Record(
@@ -350,7 +372,7 @@ class Store:
 
     # --- L1 Normalized (deterministic upsert + rebuildable) ---
 
-    def _row_to_l1(self, row: sqlite3.Row) -> Primitive:
+    def _row_to_l1(self, row: sqlite3.Row, *, validate: bool = False) -> Primitive:
         return primitive_from_row(
             id=row["id"],
             type_name=row["type"],
@@ -359,29 +381,20 @@ class Store:
             payload=json.loads(row["payload_json"]),
             provenance_refs=json.loads(row["provenance_json"]),
             metadata=json.loads(row["metadata_json"]),
+            validate=validate,
         )
 
     def put_l1(self, item: Primitive, *, extension_name: str, extension_version: str) -> None:
-        item.validate()
-        existing_row = self._conn.execute(
-            "SELECT provenance_json FROM l1_primitives WHERE id = ?",
-            (item.id,),
-        ).fetchone()
-        merged_refs: list[str] = []
-        if existing_row is not None:
-            for ref in json.loads(existing_row["provenance_json"]):
-                if ref not in merged_refs:
-                    merged_refs.append(ref)
-        for ref in item.provenance_refs:
-            if ref not in merged_refs:
-                merged_refs.append(ref)
+        self.put_l1_batch([item], extension_name=extension_name, extension_version=extension_version)
 
-        thread = item.thread if isinstance(item, Message) else None
-        payload_json = json.dumps(primitive_payload(item), ensure_ascii=False)
-        prov_json = json.dumps(merged_refs, ensure_ascii=False)
-        meta_json = json.dumps(item.metadata, ensure_ascii=False)
-        now = utc_now_iso()
-
+    def put_l1_batch(
+        self,
+        items: Iterable[Primitive],
+        *,
+        extension_name: str,
+        extension_version: str,
+        chunk_size: int = 2000,
+    ) -> None:
         sql = """
             INSERT INTO l1_primitives (
                 id, type, source, time, thread, payload_json, provenance_json,
@@ -399,24 +412,81 @@ class Store:
                 extension_version = excluded.extension_version,
                 updated_at = excluded.updated_at
         """
-        params = (
-            item.id,
-            item.type,
-            item.source,
-            item.time,
-            thread,
-            payload_json,
-            prov_json,
-            meta_json,
-            extension_name,
-            extension_version,
-            now,
-        )
-        if self._in_tx:
-            self._conn.execute(sql, params)
-        else:
-            with self._conn:
-                self._conn.execute(sql, params)
+        has_any_existing = int(self._conn.execute("SELECT EXISTS(SELECT 1 FROM l1_primitives LIMIT 1)").fetchone()[0]) == 1
+        now = utc_now_iso()
+
+        def flush_chunk(chunk: list[Primitive]) -> None:
+            if not chunk:
+                return
+            deduped: dict[str, tuple[Primitive, list[str]]] = {}
+            for it in chunk:
+                prev = deduped.get(it.id)
+                if prev is None:
+                    refs: list[str] = []
+                    for r in it.provenance_refs:
+                        if r not in refs:
+                            refs.append(r)
+                    deduped[it.id] = (it, refs)
+                else:
+                    _, refs = prev
+                    for r in it.provenance_refs:
+                        if r not in refs:
+                            refs.append(r)
+                    deduped[it.id] = (it, refs)
+
+            existing_prov: dict[str, list[str]] = {}
+            if has_any_existing:
+                keys = list(deduped.keys())
+                for start in range(0, len(keys), 500):
+                    sub = keys[start : start + 500]
+                    placeholders = ",".join("?" for _ in sub)
+                    for row in self._conn.execute(
+                        f"SELECT id, provenance_json FROM l1_primitives WHERE id IN ({placeholders})",
+                        sub,
+                    ):
+                        existing_prov[str(row["id"])] = json.loads(row["provenance_json"])
+
+            rows_to_write: list[tuple[Any, ...]] = []
+            for item_id, (it, batch_refs) in deduped.items():
+                merged_refs: list[str] = []
+                for ref in existing_prov.get(item_id, ()):
+                    if ref not in merged_refs:
+                        merged_refs.append(ref)
+                for ref in batch_refs:
+                    if ref not in merged_refs:
+                        merged_refs.append(ref)
+                thread = it.thread if isinstance(it, Message) else None
+                rows_to_write.append(
+                    (
+                        it.id,
+                        it.type,
+                        it.source,
+                        it.time,
+                        thread,
+                        json.dumps(primitive_payload(it), ensure_ascii=False),
+                        json.dumps(merged_refs, ensure_ascii=False),
+                        json.dumps(it.metadata, ensure_ascii=False),
+                        extension_name,
+                        extension_version,
+                        now,
+                    )
+                )
+
+            if self._in_tx:
+                self._conn.executemany(sql, rows_to_write)
+            else:
+                with self._conn:
+                    self._conn.executemany(sql, rows_to_write)
+
+        buf: list[Primitive] = []
+        for item in items:
+            buf.append(item)
+            if len(buf) >= chunk_size:
+                flush_chunk(buf)
+                has_any_existing = True
+                buf.clear()
+        if buf:
+            flush_chunk(buf)
 
     def get_l1(self, id: str) -> Primitive | None:
         row = self._conn.execute("SELECT * FROM l1_primitives WHERE id = ?", (id,)).fetchone()
@@ -427,6 +497,7 @@ class Store:
         *,
         type_filter: PrimitiveType | None = None,
         source: str | None = None,
+        ordered: bool = True,
     ) -> Iterator[Primitive]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -441,7 +512,8 @@ class Store:
         sql = "SELECT * FROM l1_primitives"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY COALESCE(time, ''), id"
+        if ordered:
+            sql += " ORDER BY COALESCE(time, ''), id"
         cursor = self._conn.execute(sql, params)
         for row in cursor:
             yield self._row_to_l1(row)

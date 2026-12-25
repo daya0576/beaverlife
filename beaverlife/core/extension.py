@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -43,6 +43,18 @@ class ActionSpec:
             "description": self.description,
             "params": dict(self.params),
         }
+
+
+@dataclass(slots=True)
+class StepSpec:
+    """Declared stage in a SourceExtension's persisted state machine pipeline."""
+
+    id: str
+    label: str
+    states: tuple[str, ...] = ()
+
+    def matches(self, state: str) -> bool:
+        return state == self.id or state in self.states
 
 
 @dataclass(slots=True)
@@ -201,6 +213,22 @@ class TransformContext:
             extension_version=self.extension_version,
         )
 
+    def put_l1_batch(self, items: Iterable[Primitive]) -> None:
+        def checked() -> Iterator[Primitive]:
+            for item in items:
+                if item.source != self.source:
+                    raise ValidationError(
+                        f"Extension {self.extension_name!r} for source {self.source!r} "
+                        f"cannot write L1 item for source {item.source!r}"
+                    )
+                yield item
+
+        self._store.put_l1_batch(
+            checked(),
+            extension_name=self.extension_name,
+            extension_version=self.extension_version,
+        )
+
 
 class ViewContext:
     """Scoped context for L1 / View:* -> View:<name> extensions (no credential access)."""
@@ -234,15 +262,16 @@ class ViewContext:
         *,
         type_filter: PrimitiveType | None = None,
         source: str | None = None,
+        ordered: bool = True,
     ) -> Iterator[Primitive]:
         if self._allowed_types is not None:
             if type_filter is not None and type_filter not in self._allowed_types:
                 return
             for t in sorted(self._allowed_types):
                 if type_filter is None or t == type_filter:
-                    yield from self._store.iter_l1(type_filter=t, source=source)
+                    yield from self._store.iter_l1(type_filter=t, source=source, ordered=ordered)
             return
-        yield from self._store.iter_l1(type_filter=type_filter, source=source)
+        yield from self._store.iter_l1(type_filter=type_filter, source=source, ordered=ordered)
 
     def get_l1(self, id: str) -> Primitive | None:
         item = self._store.get_l1(id)
@@ -285,6 +314,7 @@ class SourceExtension(BaseExtension):
     icon: str = ""
     group: PrimitiveType = "Message"
     initial_state: str = "idle"
+    steps: tuple[StepSpec, ...] = ()
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
         raise NotImplementedError
@@ -326,3 +356,42 @@ class ViewExtension(BaseExtension):
             if callable(attr) and getattr(attr, "_beaverlife_tool", False):
                 tools[attr_name] = attr
         return tools
+
+
+def project_source_steps(
+    ext: SourceExtension,
+    *,
+    state: str,
+    category: str,
+    failed_from_state: str | None = None,
+    has_data: bool = False,
+) -> list[dict[str, str]]:
+    """Project a SourceExtension's declared state machine pipeline into step statuses."""
+    if not ext.steps:
+        return []
+    anchor = failed_from_state if (category == "failed" and failed_from_state) else state
+    active_idx = 0
+    for idx, step in enumerate(ext.steps):
+        if step.matches(anchor):
+            active_idx = idx
+            break
+
+    projected: list[dict[str, str]] = []
+    for idx, step in enumerate(ext.steps):
+        if idx < active_idx:
+            status = "done"
+        elif idx == active_idx:
+            if category == "failed":
+                status = "failed"
+            elif category == "running":
+                status = "running"
+            elif category == "waiting":
+                status = "waiting"
+            elif category == "idle":
+                status = "done" if (has_data or idx == len(ext.steps) - 1) else "pending"
+            else:
+                status = "pending"
+        else:
+            status = "pending"
+        projected.append({"id": step.id, "label": step.label, "status": status})
+    return projected
