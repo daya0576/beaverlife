@@ -96,6 +96,26 @@ def test_metadata_deltas_and_binary_retrieval(library):
     assert calls[-1] == "/api/assets/first/original"
 
 
+def test_flow_details_use_processed_archives_without_downloading_originals(library):
+    kernel, _, calls = library
+    kernel.act("immich", "import")
+    with serve(create_ui_server(port=0, home=kernel.home)) as base:
+        path = base + "/api/flow?pipeline=immich-1&platform=Web&type="
+        with urlopen(path + "Archive") as response:
+            archive, = json.load(response)
+            assert set(archive) == {"ref", "captured_at", "kind", "size_bytes"}
+        with urlopen(path + "Media") as response:
+            rows = json.load(response)
+            assert len(rows) == 2
+            assert all(archive["ref"] in row["provenance_refs"] for row in rows)
+        for query in ("type=Archive", "type=Media&pipeline=immich-1", "type=Media&type=Message",
+                      "type=Media&pipeline=immich-1&platform=other"):
+            with pytest.raises(HTTPError) as err:
+                urlopen(base + "/api/flow?" + query)
+            assert err.value.code == 400
+        assert len(calls) == 3
+
+
 def test_statistics_only_exposes_counts(library):
     kernel, _, calls = library
     kernel.act("immich", "import")

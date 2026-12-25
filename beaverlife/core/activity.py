@@ -1,4 +1,4 @@
-"""Read-only L1 inspection: calendar counts and bounded random samples."""
+"""Read-only L1 inspection: calendar counts, random samples and recent records."""
 
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -16,6 +16,8 @@ from beaverlife.core.models import VALID_PRIMITIVE_TYPES, ValidationError
 _LOCAL_DAY = """CASE WHEN time GLOB '*[Zz]' OR time GLOB '*[+-]??:??'
                      THEN date(time, 'localtime') ELSE date(time) END"""
 _DATED = "type IN ('Message', 'Document', 'Media') AND time IS NOT NULL"
+_INSTANT = """CASE WHEN time GLOB '*[Zz]' OR time GLOB '*[+-]??:??'
+                   THEN julianday(time) ELSE julianday(time, 'utc') END"""
 DailyCounts = dict[str, dict[str, dict[str, int]]]
 _ArchiveGroups = dict[str, dict[str, list[tuple[str, str | None, int]]]]
 
@@ -138,13 +140,56 @@ def sample_l1(
         SELECT rowid FROM {table} WHERE {' AND '.join(clauses)} ORDER BY random() LIMIT 10
     ) ORDER BY type, time, id"""
     with closing(sqlite3.connect((home / "core.db").as_uri() + "?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        return [
-            {
-                **json.loads(row["payload_json"]),
-                "id": row["id"], "source": row["source"], "time": row["time"], "type": row["type"],
-                "metadata": json.loads(row["metadata_json"]),
-                "provenance_refs": json.loads(row["provenance_json"]),
-            }
-            for row in conn.execute(sql, args)
-        ]
+        return _records(conn, sql, args)
+
+
+def latest_l1(
+    home: Path, kind: str, *, source: str = "", refs: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return the latest ten events, with undated records last in update order."""
+    if kind not in VALID_PRIMITIVE_TYPES:
+        raise ValidationError("Unknown primitive type")
+    if refs is not None and not refs:
+        return []
+    where, args = "type = ?", [kind]
+    if source:
+        where += " AND source = ?"
+        args.append(source)
+    if refs is not None:
+        where += """ AND EXISTS (
+            SELECT 1 FROM json_each(provenance_json)
+            WHERE value IN (SELECT value FROM json_each(?))
+        )"""
+        args.append(json.dumps(list(refs)))
+
+    with closing(sqlite3.connect((home / "core.db").as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.execute("BEGIN")  # Keep the cutoff and the page on the same snapshot.
+        # Seek backwards on the time index for high-volume streams. Offsets can
+        # reorder nearby dates, so include two extra days before ranking instants.
+        table = "l1_primitives"
+        if kind in ("Message", "Media"):
+            cutoff = conn.execute(f"""
+                SELECT date(time, '-2 days') FROM l1_primitives INDEXED BY idx_l1_time
+                WHERE {where} AND julianday(time) IS NOT NULL
+                ORDER BY time DESC LIMIT 1 OFFSET 9
+            """, args).fetchone()
+            if cutoff and cutoff[0]:
+                table += " INDEXED BY idx_l1_time"
+                where += " AND time >= ?"
+                args.append(cutoff[0])
+        sql = f"""SELECT * FROM {table} WHERE {where}
+                  ORDER BY {_INSTANT} DESC, updated_at DESC, rowid DESC LIMIT 10"""
+        return _records(conn, sql, args)
+
+
+def _records(conn: sqlite3.Connection, sql: str, args: list[str]) -> list[dict[str, Any]]:
+    conn.row_factory = sqlite3.Row
+    return [
+        {
+            **json.loads(row["payload_json"]),
+            "id": row["id"], "source": row["source"], "time": row["time"], "type": row["type"],
+            "metadata": json.loads(row["metadata_json"]),
+            "provenance_refs": json.loads(row["provenance_json"]),
+        }
+        for row in conn.execute(sql, args)
+    ]

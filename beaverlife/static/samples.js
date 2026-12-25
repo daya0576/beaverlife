@@ -1,6 +1,7 @@
-import { recordNames } from "./format.js";
+import { fmtBytes, recordNames } from "./format.js";
 
 const columns = {
+  Archive: { captured_at: "Imported", kind: "Archive type", size_bytes: "Size", ref: "Reference" },
   Message: { time: "Time", source: "Source", sender: "Sender", thread: "Thread", body: "Body" },
   Document: { time: "Time", source: "Source", title: "Title", text: "Text" },
   Media: { time: "Time", source: "Source", mime_type: "Media type", caption: "Caption", external_ref: "Reference" },
@@ -19,14 +20,15 @@ function display(value) {
   return String(value);
 }
 
-function tableFor(type, records) {
+export function tableFor(type, records, caption = recordNames[type]) {
   const fields = columns[type];
   const wrapper = document.createElement("div");
   wrapper.className = "sample-scroll";
   const table = document.createElement("table");
   table.className = "samples";
   wrapper.append(table);
-  table.createCaption().textContent = recordNames[type];
+  table.dataset.type = type;
+  if (caption) table.createCaption().textContent = caption;
   const header = table.createTHead().insertRow();
   for (const title of Object.values(fields)) {
     const th = document.createElement("th");
@@ -45,11 +47,13 @@ function tableFor(type, records) {
     for (const [index, key] of Object.keys(fields).entries()) {
       const label = index === 0 ? toggle : document.createElement("span");
       // Treat all imported content as untrusted text, including URLs and markup.
-      if (key === "time" && record.time?.includes("T")) {
+      if ((key === "time" || key === "captured_at") && record[key]?.includes("T")) {
         const stamp = document.createElement("time");
-        stamp.dateTime = record.time;
-        stamp.textContent = record.time.replace("T", "\n");
+        stamp.dateTime = record[key];
+        stamp.textContent = record[key].replace(/\+00:00$/, "Z").replace("T", "\n");
         label.append(stamp);
+      } else if (key === "size_bytes" && record[key] != null) {
+        label.textContent = fmtBytes(record[key]);
       } else {
         label.textContent = display(record[key]);
       }
@@ -65,6 +69,7 @@ function tableFor(type, records) {
         pre.textContent = JSON.stringify(record, null, 2);
         cell.append(pre);
       }
+      toggle.focus({ preventScroll: true });
       detail.hidden = !detail.hidden;
       toggle.setAttribute("aria-expanded", String(!detail.hidden));
     });

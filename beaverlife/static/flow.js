@@ -1,4 +1,5 @@
 import { countHtml, esc, fmtBytes, recordNames } from "./format.js";
+import { tableFor } from "./samples.js";
 
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
@@ -21,7 +22,8 @@ function rawId(pipe) {
 
 function inputsFor(src, connections) {
   const inputs = connections.filter(p => p.source === src.source && p.flow).map(p => ({
-    id: rawId(p), platform: p.platform, name: p.title, ...p.flow
+    id: rawId(p), platform: p.platform, name: p.title, ...p.flow,
+    query: new URLSearchParams({ pipeline: p.pipeline_id, platform: p.platform || "" })
   }));
   // Older imports may have no associated connection.
   const unlinked = new Map();
@@ -29,11 +31,12 @@ function inputsFor(src, connections) {
     const platform = archivePlatform(src.source, archive.kind);
     if (inputs.some(input => input.platform === platform)) continue;
     const feed = unlinked.get(platform) || {
-      id: `raw:${src.source}:${platform}`, platform, count: 0, bytes: 0, latest: ""
+      id: `raw:${src.source}:${platform}`, platform, count: 0, bytes: 0,
+      query: new URLSearchParams({ source: src.source })
     };
+    feed.query.append("kind", archive.kind || "");
     feed.count += archive.count;
     feed.bytes += archive.bytes;
-    if (archive.latest > feed.latest) feed.latest = archive.latest;
     unlinked.set(platform, feed);
   }
   return [...inputs, ...unlinked.values()];
@@ -52,10 +55,10 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const title = platform && !inline ? `${name} · ${platform}` : name;
       const size = feed.bytes ? ` · ${fmtBytes(feed.bytes)}` : "";
       const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
-      const latest = feed.latest ? ` · Last imported ${esc(feed.latest.slice(0, 10))}` : "";
       raw.set(id, {
-        title, icon: renderSourceIcon(src), inputs: [],
-        note: count + size, detail: count + size + latest,
+        title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
+        label: [name, platform].filter(Boolean).join(" · "),
+        note: count + size,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -65,14 +68,13 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       if (!records.has(id)) {
         records.set(id, {
           title: recordNames[type] || type, icon: icons[type], note: countHtml(totals[type]),
-          inputs: [], breakdown: []
+          inputs: [], type, source: src.source, total: totals[type]
         });
       }
       const node = records.get(id);
       for (const input of inputs) {
         if (raw.get(input.id).counts[type]) node.inputs.push(input.id);
       }
-      node.breakdown.push(`${esc(src.title || src.source)} · ${countHtml(value)}`);
     }
     for (const stage of src.pipeline || []) {
       if (stage.output.startsWith("View:")) views.set(stage.output, stage);
@@ -108,6 +110,8 @@ export function dataFlow(root, options) {
   let nodes = new Map();
   let links = [];
   let selected = null;
+  let connection = "";
+  let pending;
   let graph;
 
   // Spread the ports of merging paths along the node edge.
@@ -155,24 +159,82 @@ export function dataFlow(root, options) {
     }
   }
 
-  function select(id) {
+  async function loadRows(body, type, scope) {
+    pending?.abort();
+    pending = new AbortController();
+    const { signal } = pending;
+    const query = new URLSearchParams(scope);
+    query.set("type", type);
+    body.textContent = "Loading…";
+    try {
+      const response = await fetch("/api/flow?" + query, { signal });
+      if (!response.ok) throw new Error("Flow request failed");
+      const rows = await response.json();
+      if (signal.aborted) return;
+      if (rows.length) body.replaceChildren(tableFor(type, rows, ""));
+      else body.textContent = "No matching records.";
+    } catch {
+      if (!signal.aborted) body.textContent = "Could not load details. Select the node again to retry.";
+    }
+  }
+
+  function select(id, scroll = false) {
+    pending?.abort();
+    if (id !== selected) connection = "";
     selected = id;
     highlight(id);
     const node = nodes.get(id);
     const detail = root.querySelector(".flow-detail");
     detail.hidden = !node;
+    detail.replaceChildren();
     if (!node) return;
-    const names = keys => keys.map(key => esc(nodes.get(key).title)).join(", ");
-    detail.innerHTML = `<strong>${esc(node.title)}</strong>
-      <span>${node.detail || node.breakdown.join(" · ")}</span>
-      ${node.inputs.length ? `<span>From: ${names(node.inputs)}</span>` : ""}
-      ${node.outputs.length ? `<span>To: ${names(node.outputs)}</span>` : ""}`;
+    if (!node.type) {
+      const names = keys => keys.map(key => esc(nodes.get(key).title)).join(", ");
+      detail.innerHTML = `<strong>${esc(node.title)}</strong><span>${node.detail}</span>
+        <span>From: ${names(node.inputs)}</span>
+        ${node.outputs.length ? `<span>To: ${names(node.outputs)}</span>` : ""}`;
+      return;
+    }
+    const archive = node.type === "Archive";
+    detail.innerHTML = `<div class="flow-heading">
+      <strong>${esc(node.title)}</strong>
+      <span></span>
+      </div><div class="flow-rows"></div>`;
+    const body = detail.querySelector(".flow-rows");
+    const inputs = node.inputs.map(key => nodes.get(key));
+    const all = options.inline ? { source: node.source } : {};
+    const refresh = () => {
+      const input = nodes.get(connection);
+      const total = input?.counts[node.type] ?? node.total;
+      detail.querySelector(".flow-heading span").innerHTML = archive ? node.note :
+        total > 10 ? `Latest 10 of ${countHtml(total)}` : countHtml(total) + (total === 1 ? " record" : " records");
+      loadRows(body, node.type, node.query || input?.query || all);
+    };
+    if (!archive && options.inline && inputs.length === 1) {
+      connection = node.inputs[0];
+    } else if (!archive) {
+      if (!node.inputs.includes(connection)) connection = "";
+      const filter = document.createElement("select");
+      filter.setAttribute("aria-label", "Filter by connection");
+      filter.add(new Option("All connections", ""));
+      inputs.forEach((input, i) => filter.add(new Option(input.label, node.inputs[i])));
+      filter.value = connection;
+      filter.addEventListener("change", () => {
+        connection = filter.value;
+        refresh();
+      });
+      detail.querySelector(".flow-heading").append(filter);
+    }
+    refresh();
+    if (scroll && detail.getBoundingClientRect().top > window.innerHeight - 230) {
+      detail.scrollIntoView({ block: "start" });
+    }
   }
 
   const observer = new ResizeObserver(draw);
   root.addEventListener("click", e => {
     const id = e.target.closest("[data-node]")?.dataset.node;
-    if (graph && (id || graph.contains(e.target))) select(id && id !== selected ? id : null);
+    if (graph && (id || graph.contains(e.target))) select(id && id !== selected ? id : null, true);
   });
   root.addEventListener("keydown", e => {
     if (graph && e.key === "Escape") select(null);
@@ -180,6 +242,7 @@ export function dataFlow(root, options) {
 
   function update(sources, totals, connections) {
     // Switching a source filter must clear any highlight from the previous selection.
+    pending?.abort();
     if (options.inline) selected = null;
     const columns = buildGraph(sources, totals, connections, options);
     const focused = root.contains(document.activeElement) && document.activeElement.dataset.node;
@@ -226,5 +289,5 @@ export function dataFlow(root, options) {
     select(nodes.has(selected) ? selected : null);
     nodes.get(focused)?.button.focus({ preventScroll: true });
   }
-  return { update, disconnect: () => observer.disconnect() };
+  return { update, disconnect() { pending?.abort(); observer.disconnect(); } };
 }

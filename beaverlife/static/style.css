@@ -105,7 +105,22 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .flow-node>svg{padding:6px;background:var(--code-bg);color:var(--muted)}
 .flow-detail{font-size:12px;color:var(--muted);padding:12px 3%;border-top:1px solid var(--border-soft);display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--code-bg);overflow-wrap:anywhere}
 .flow-detail strong{color:var(--fg);font-size:13px}
+.flow-detail:has(.flow-rows){display:block;background:var(--surface);scroll-margin-top:16px}
+.flow-heading{display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.flow-heading select{margin-left:auto;max-width:100%;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--fg);font:inherit}
+.flow-rows .samples tr:nth-last-child(2) td,.flow-rows .samples tr:last-child td{border:0}
 @container (max-width:680px){
+  .flow-heading select{margin:6px 0 0;width:100%}
+  .flow-rows .samples{min-width:0;font-size:12px}
+  .flow-rows .samples :is(th,td){padding-inline:3px}
+  .flow-rows .samples th{width:31%}
+  .flow-rows .samples th:last-child{width:38%}
+  .flow-rows .samples[data-type=Archive] th:first-child{width:36%}
+  .flow-rows .samples[data-type=Archive] th:nth-child(2){width:40%}
+  .flow-rows .samples[data-type=Archive] th:nth-child(3){width:24%}
+  .flow-rows .samples:is([data-type=Message],[data-type=Media],[data-type=Entity]) :is(th,td):nth-child(4),
+  .flow-rows .samples:not([data-type=Archive]) :is(th,td):nth-child(2),
+  .flow-rows .samples[data-type=Archive] :is(th,td):nth-child(4){display:none}
   .flow-graph{flex-direction:column;gap:46px;padding:20px 12px}
   .flow-lane{flex-direction:row;gap:6px;align-items:center}
   .flow-lane h2{width:5em;text-align:left;font-size:11px;letter-spacing:0}

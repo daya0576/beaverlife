@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from beaverlife import __version__
-from beaverlife.core.activity import ActivityCache, Statistics, day_filter, sample_l1
+from beaverlife.core.activity import ActivityCache, Statistics, day_filter, latest_l1, sample_l1
 from beaverlife.core.extension import (
     BaseExtension,
     SourceExtension,
@@ -354,6 +354,38 @@ def _connection_previews() -> dict[str, list[dict[str, Any]]]:
     return previews
 
 
+def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
+    if "type" not in query or any(len(v) != 1 for k, v in query.items() if k != "kind"):
+        raise ValidationError("Select one flow node")
+    kind = query["type"][0]
+    filters = set(query) - {"type"}
+    source = ""
+    refs = None
+    with closing(Kernel(home, read_only=True)) as kernel:
+        if filters == {"pipeline", "platform"}:
+            register_builtin_extensions(kernel)
+            source, refs = kernel.connection_scope(query["pipeline"][0], query["platform"][0])
+        elif filters in ({"source"}, {"source", "kind"}) and query["source"][0]:
+            source = query["source"][0]
+            if "kind" in query:
+                # Legacy imports may have an archive node but no pipeline.
+                archives = kernel.store.processed_archives(source)
+                refs = frozenset(ref for ref, row in archives.items() if row["kind"] in query["kind"])
+        elif filters:
+            raise ValidationError("Invalid flow filters")
+
+        if kind == "Archive":
+            if refs is None:
+                raise ValidationError("Select an archive node")
+            archives = kernel.store.processed_archives(source)
+            # Never expose blob paths, external URIs or raw archive metadata.
+            fields = ("ref", "kind", "captured_at", "size_bytes")
+            rows = [row for ref, row in archives.items() if ref in refs]
+            rows.sort(key=lambda row: row["captured_at"], reverse=True)
+            return [{key: row[key] for key in fields} for row in rows[:10]]
+    return latest_l1(home, kind, source=source, refs=refs)
+
+
 def create_ui_server(
     host: str = "127.0.0.1",
     port: int = 7780,
@@ -411,6 +443,14 @@ def create_ui_server(
 
                 if path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
                     self._json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return
+
+                if path == "/api/flow":
+                    res = resolve_home(home, config_path=config_path)
+                    if not res.initialized or not (res.home / "core.db").is_file():
+                        self._json([])
+                    else:
+                        self._json(_flow_rows(res.home, parse_qs(parsed.query, keep_blank_values=True)))
                     return
 
                 if path == "/api/statistics/connections":

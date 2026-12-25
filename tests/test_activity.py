@@ -5,12 +5,33 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from beaverlife.core.activity import ActivityCache, sample_l1
+from beaverlife.core.activity import ActivityCache, latest_l1, sample_l1
 from beaverlife.core.models import Document, Entity, Media, Message
 from beaverlife.core.store import Store
 
 
 class ActivityTest(unittest.TestCase):
+    def test_latest_records_filter_before_limit_and_rank_instants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home)
+            try:
+                a, b, c = [store.put_l0_bytes("demo", data)[0].ref for data in (b"a", b"b", b"c")]
+                rows = [
+                    Message(f"demo:{i}", "demo", f"2026-01-{i:02}T12:00:00Z", "chat", "sender",
+                            provenance_refs=[a, b] if i <= 12 else [c])
+                    for i in range(1, 25)
+                ]
+                rows.append(Message("demo:late", "demo", "2026-01-12T11:00:00-05:00", "chat", "sender",
+                                    provenance_refs=[b]))
+                store.put_l1_batch(rows, extension_name="demo", extension_version="1")
+                self.assertEqual(latest_l1(home, "Message")[0]["id"], "demo:24")
+                scoped = latest_l1(home, "Message", source="demo", refs=frozenset({a, b}))
+                self.assertEqual([r["id"] for r in scoped], ["demo:late", *[f"demo:{i}" for i in range(12, 3, -1)]])
+                self.assertEqual(latest_l1(home, "Message", source="demo", refs=frozenset()), [])
+            finally:
+                store.close()
+
     def test_local_days_and_updates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "calendar"
