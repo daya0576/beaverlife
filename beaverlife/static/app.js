@@ -357,7 +357,7 @@ function render(snap) {
   const repoUrl = snap.repo_url || "https://github.com/daya0576/beaverlife";
   const repoLabel = repoUrl.replace(/^https?:\/\//, "");
   const storageHtml = snap.initialized
-    ? '<code class="inline-code">' + esc(snap.home) + "</code>"
+    ? esc(snap.home)
     : '<div class="row-between"><span style="color:var(--muted)">Not set up</span><button class="text-btn" type="button" data-jump="connections">Go to Connections &rarr;</button></div>';
 
   document.getElementById("overview-card").innerHTML =
