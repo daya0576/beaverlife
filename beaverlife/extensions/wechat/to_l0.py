@@ -399,6 +399,8 @@ class WechatToL0(SourceExtension):
     input = "source:wechat"
     output = "L0:wechat"
     version = "0.1.0"
+    title = "WeChat"
+    description = "Chats, contacts, and media from an unencrypted macOS iPhone backup or JSON archive."
     initial_state = "await_iphone_backup"
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:

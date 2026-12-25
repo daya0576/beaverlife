@@ -280,6 +280,8 @@ class BaseExtension:
 class SourceExtension(BaseExtension):
     """External source:<name> -> L0:<name> extension owning a persisted custom state machine."""
 
+    title: str = ""
+    description: str = ""
     initial_state: str = "idle"
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:

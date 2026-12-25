@@ -17,7 +17,9 @@ Personal data as context for AI agents.
 ## Quick Start
 
 ```bash
-export BEAVERLIFE_HOME="/path/to/data"
+uv run beaverlife ui --open
+# Or initialize storage and inspect via CLI:
+uv run beaverlife init "/path/to/data"
 uv run beaverlife welcome
 uv run beaverlife status wechat
 uv run beaverlife search "report"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -31,8 +33,112 @@ from beaverlife.core.store import SourceStateRow, Store
 RESERVED_INGESTION_TOOLS = frozenset({"list", "status", "act", "inspect"})
 
 
+@dataclass(slots=True)
+class HomeResolution:
+    """Resolved storage directory and first-run initialization state."""
+
+    home: Path
+    initialized: bool
+    origin: str
+    config_path: Path
+
+
+def default_config_path(config_path: Path | str | None = None) -> Path:
+    if config_path is not None:
+        return Path(config_path).expanduser().resolve()
+    env_cfg = os.environ.get("BEAVERLIFE_CONFIG")
+    if env_cfg:
+        return Path(env_cfg).expanduser().resolve()
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg else Path("~/.config").expanduser()
+    return (base / "beaverlife" / "config.json").resolve()
+
+
+def resolve_home(
+    home: Path | str | None = None,
+    *,
+    config_path: Path | str | None = None,
+) -> HomeResolution:
+    cfg = default_config_path(config_path)
+    if home is not None:
+        return HomeResolution(
+            home=Path(home).expanduser().resolve(),
+            initialized=True,
+            origin="flag",
+            config_path=cfg,
+        )
+    env_home = os.environ.get("BEAVERLIFE_HOME")
+    if env_home:
+        return HomeResolution(
+            home=Path(env_home).expanduser().resolve(),
+            initialized=True,
+            origin="env",
+            config_path=cfg,
+        )
+    if cfg.is_file():
+        try:
+            payload = json.loads(cfg.read_text("utf-8"))
+        except json.JSONDecodeError:
+            payload = {}
+        configured = payload.get("home") if isinstance(payload, dict) else None
+        if isinstance(configured, str) and configured.strip():
+            return HomeResolution(
+                home=Path(configured).expanduser().resolve(),
+                initialized=True,
+                origin="config",
+                config_path=cfg,
+            )
+
+    fallback = Path("~/.beaverlife").expanduser().resolve()
+    if (fallback / "core.db").is_file():
+        return HomeResolution(
+            home=fallback,
+            initialized=True,
+            origin="default",
+            config_path=cfg,
+        )
+    return HomeResolution(
+        home=fallback,
+        initialized=False,
+        origin="uninitialized",
+        config_path=cfg,
+    )
+
+
+def init_home(
+    home: Path | str,
+    *,
+    config_path: Path | str | None = None,
+) -> HomeResolution:
+    """Initialize storage directories at `home` and persist `config.json` (`0600`)."""
+    cfg = default_config_path(config_path)
+    target = Path(home).expanduser().resolve()
+    kernel = Kernel(home=target)
+    kernel.close()
+
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cfg.with_suffix(".tmp")
+    body = json.dumps({"home": str(target)}, ensure_ascii=False, indent=2) + "\n"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, cfg)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+    return HomeResolution(
+        home=target,
+        initialized=True,
+        origin="config",
+        config_path=cfg,
+    )
+
+
 def default_home() -> Path:
-    return Path(os.environ.get("BEAVERLIFE_HOME", "~/.beaverlife")).expanduser()
+    return resolve_home().home
 
 
 class Kernel:
@@ -292,18 +398,23 @@ class Kernel:
     def list_sources(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for source in sorted(self._sources.keys()):
+            ext = self._sources[source]
             st = self.status(source)
             transforms = self._transforms_by_source.get(source, [])
             pipeline = [
-                {"name": self._sources[source].name, "version": self._sources[source].version},
+                {"name": ext.name, "version": ext.version},
                 *[{"name": t.name, "version": t.version} for t in transforms],
             ]
             result.append(
                 {
                     "source": source,
+                    "title": ext.title or source,
+                    "description": ext.description,
                     "state": st["state"],
                     "category": st["category"],
                     "progress": st["progress"],
+                    "hint": st["hint"],
+                    "actions": st["actions"],
                     "l0_count": self.store.count_l0(source),
                     "l1_count": self.store.count_l1(source),
                     "pipeline": pipeline,

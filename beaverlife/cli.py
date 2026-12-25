@@ -1,4 +1,4 @@
-"""CLI for beaverlife: welcome bootstrap, ingestion, consumption, and local auth."""
+"""CLI for beaverlife: welcome bootstrap, init, minimal web UI, ingestion, consumption, and local auth."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ import json
 from pathlib import Path
 import sys
 from typing import Any
+import webbrowser
 
-from beaverlife import __version__
-from beaverlife.core.kernel import Kernel
+from beaverlife.core.kernel import Kernel, init_home
 from beaverlife.core.models import ValidationError
 from beaverlife.extensions import register_builtin_extensions
+from beaverlife.ui import build_snapshot, create_ui_server
 
 
 def _parse_kv_params(pairs: list[str] | None, raw_json: str | None) -> dict[str, Any]:
@@ -33,19 +34,20 @@ def _parse_kv_params(pairs: list[str] | None, raw_json: str | None) -> dict[str,
     return params
 
 
-def _build_welcome_payload(kernel: Kernel) -> dict[str, Any]:
-    sources = kernel.list_sources()
+def _build_welcome_payload(home_override: Path | str | None = None) -> dict[str, Any]:
+    snap = build_snapshot(home_override)
     return {
-        "version": __version__,
-        "home": str(kernel.home),
-        "totals": {
-            "l0_archives": kernel.store.count_l0(),
-            "l1_records": kernel.store.count_l1(),
-            "l1_by_type": kernel.store.count_l1_by_type(),
-        },
-        "sources": sources,
+        "version": snap["version"],
+        "initialized": snap["initialized"],
+        "origin": snap["origin"],
+        "home": snap["home"],
+        "config_path": snap["config_path"],
+        "totals": snap["totals"],
+        "sources": snap["sources"],
         "commands": {
             "welcome": "beaverlife welcome [--json]",
+            "init": "beaverlife init <data_dir>",
+            "ui": "beaverlife ui [--host 127.0.0.1] [--port 7780] [--open]",
             "list": "beaverlife list",
             "status": "beaverlife status <source>",
             "act": "beaverlife act <source> <action> [-p key=value]",
@@ -55,7 +57,7 @@ def _build_welcome_payload(kernel: Kernel) -> dict[str, Any]:
             "get": 'beaverlife get "<id>" [--context 3] [--raw]',
         },
         "agent_rules": [
-            "Ingestion: inspect `beaverlife status <source>`, follow `hint` to guide the user in natural language, never accept or pass passwords/API keys in chat (ask the user to run `beaverlife auth set <source> <key>` locally), and execute only actions listed in `actions`.",
+            "First Run & Ingestion: if `initialized` is false, inspect free disk space / external SSDs, ask the user to choose `<data_dir>`, and run `beaverlife init <data_dir>` first. Then inspect `beaverlife status <source>`, follow `hint` to guide the user in natural language, never accept or pass passwords/API keys in chat (ask the user to run `beaverlife auth set <source> <key>` locally), and execute only actions listed in `actions`.",
             "Consumption: retrieve in two steps — `beaverlife search` for stable IDs and snippets, then `beaverlife get <id>` for full content, thread context, or materialized `blob_path`.",
             "Self-Evolution (ADR-0007): on any failure, data defect, unknown format, slow query, missing capability, or user complaint (quote exact user words), do NOT modify code directly. Propose creating a GitHub issue; once the user agrees, deduplicate against existing issues and include Type, Symptom, sanitized Sample from `beaverlife inspect <source>`, and Scope (extension + version).",
         ],
@@ -64,9 +66,14 @@ def _build_welcome_payload(kernel: Kernel) -> dict[str, Any]:
 
 def _format_welcome_text(payload: dict[str, Any]) -> str:
     totals = payload["totals"]
+    if payload["initialized"]:
+        home_line = f"Home: {payload['home']}"
+    else:
+        home_line = f"Home: not initialized yet (run 'beaverlife init <data_dir>' before importing; default {payload['home']})"
+
     lines = [
         f"beaverlife v{payload['version']}",
-        f"Home: {payload['home']}",
+        home_line,
         f"Data: {totals['l0_archives']} L0 archives, {totals['l1_records']} L1 records",
         "",
         "Sources:",
@@ -76,8 +83,9 @@ def _format_welcome_text(payload: dict[str, Any]) -> str:
         lines.append("  (none registered)")
     else:
         for src in sources:
+            tag = "uninitialized" if not payload["initialized"] else f"{src['category']} {src['progress']}"
             lines.append(
-                f"  {src['source']:<10} [{src['category']} {src['progress']}] "
+                f"  {src['source']:<10} [{tag}] "
                 f"state={src['state']} ({src['l0_count']} L0, {src['l1_count']} L1)"
             )
 
@@ -85,6 +93,8 @@ def _format_welcome_text(payload: dict[str, Any]) -> str:
         [
             "",
             "Commands:",
+            "  beaverlife init <data_dir>                 Initialize storage directory and save config",
+            "  beaverlife ui [--port 7780]                Launch minimal Web UI with copyable agent prompts",
             "  beaverlife status <source>                 Show current step, guidance hint, and allowed actions",
             "  beaverlife act <source> <action> -p k=v    Advance ingestion state machine (or resume / reset)",
             "  beaverlife inspect <source>                Show failure details and sanitized sample",
@@ -108,12 +118,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--home",
-        help="Override BEAVERLIFE_HOME data directory (default: $BEAVERLIFE_HOME or ~/.beaverlife)",
+        help="Override BEAVERLIFE_HOME data directory (default: $BEAVERLIFE_HOME, config.json, or ~/.beaverlife)",
     )
     sub = parser.add_subparsers(dest="command", required=False)
 
     p_welcome = sub.add_parser("welcome", help="Show live overview, quick commands, and agent operating rules")
     p_welcome.add_argument("--json", action="store_true", dest="as_json", help="Emit welcome payload as JSON")
+
+    p_init = sub.add_parser("init", help="Initialize storage directory and persist ~/.config/beaverlife/config.json")
+    p_init.add_argument("data_dir", help="Directory for L0 archives, L1 store, and derived views (external SSD recommended)")
+
+    p_ui = sub.add_parser("ui", help="Start minimal Web UI listing ingestible datasources and copyable agent prompts")
+    p_ui.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1; use 0.0.0.0 for LAN)")
+    p_ui.add_argument("--port", type=int, default=7780, help="Bind port (default: 7780)")
+    p_ui.add_argument("--open", action="store_true", dest="open_browser", help="Open Web UI in default browser")
 
     sub.add_parser("list", help="List ingestion sources and their current states")
 
@@ -177,107 +195,137 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     command = args.command or "welcome"
+    home_override = Path(args.home) if args.home else None
 
-    kernel = Kernel(home=Path(args.home) if args.home else None)
     try:
-        register_builtin_extensions(kernel)
-
         if command == "welcome":
-            payload = _build_welcome_payload(kernel)
+            payload = _build_welcome_payload(home_override)
             if getattr(args, "as_json", False):
                 _print_json(payload)
             else:
                 sys.stdout.write(_format_welcome_text(payload))
             return 0
 
-        if command == "list":
-            _print_json({"home": str(kernel.home), "sources": kernel.list_sources()})
-            return 0
-
-        if command == "status":
-            _print_json(kernel.status(args.source))
-            return 0
-
-        if command == "act":
-            params = _parse_kv_params(args.param, args.params_json)
-            result = kernel.act(args.source, args.action, params)
-            _print_json(result)
-            return 1 if result.get("category") == "failed" else 0
-
-        if command == "inspect":
-            _print_json(kernel.inspect(args.source))
-            return 0
-
-        if command == "recompute":
-            _print_json(kernel.recompute(force=bool(args.force)))
-            return 0
-
-        if command == "search":
-            results = kernel.call_tool(
-                "search",
-                query=args.query,
-                type=args.type,
-                source=args.source,
-                entity=args.entity,
-                since=args.since,
-                until=args.until,
-                limit=args.limit,
+        if command == "init":
+            res = init_home(args.data_dir)
+            _print_json(
+                {
+                    "initialized": True,
+                    "home": str(res.home),
+                    "config_path": str(res.config_path),
+                }
             )
-            _print_json({"count": len(results), "results": results})
             return 0
 
-        if command == "get":
-            if args.raw:
+        if command == "ui":
+            server = create_ui_server(args.host, args.port, home=home_override)
+            bound_host, bound_port = server.server_address[:2]
+            display_host = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else str(bound_host)
+            url = f"http://{display_host}:{bound_port}"
+            sys.stdout.write(f"beaverlife ui listening on {url}\n")
+            sys.stdout.flush()
+            if args.open_browser:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.server_close()
+            return 0
+
+        kernel = Kernel(home=home_override)
+        try:
+            register_builtin_extensions(kernel)
+
+            if command == "list":
+                _print_json({"home": str(kernel.home), "sources": kernel.list_sources()})
+                return 0
+
+            if command == "status":
+                _print_json(kernel.status(args.source))
+                return 0
+
+            if command == "act":
+                params = _parse_kv_params(args.param, args.params_json)
+                result = kernel.act(args.source, args.action, params)
+                _print_json(result)
+                return 1 if result.get("category") == "failed" else 0
+
+            if command == "inspect":
+                _print_json(kernel.inspect(args.source))
+                return 0
+
+            if command == "recompute":
+                _print_json(kernel.recompute(force=bool(args.force)))
+                return 0
+
+            if command == "search":
+                results = kernel.call_tool(
+                    "search",
+                    query=args.query,
+                    type=args.type,
+                    source=args.source,
+                    entity=args.entity,
+                    since=args.since,
+                    until=args.until,
+                    limit=args.limit,
+                )
+                _print_json({"count": len(results), "results": results})
+                return 0
+
+            if command == "get":
+                if args.raw:
+                    detail = kernel.call_tool(
+                        "get",
+                        id=args.id,
+                        context_messages=0,
+                        include_binary=True,
+                        cache_binary=False,
+                    )
+                    raw_bytes = detail.get("binary")
+                    if not isinstance(raw_bytes, (bytes, bytearray)):
+                        raise ValidationError(f"Item {args.id!r} does not carry a binary asset for --raw")
+                    sys.stdout.buffer.write(raw_bytes)
+                    sys.stdout.buffer.flush()
+                    return 0
+
                 detail = kernel.call_tool(
                     "get",
                     id=args.id,
-                    context_messages=0,
-                    include_binary=True,
-                    cache_binary=False,
+                    context_messages=args.context,
+                    include_binary=False,
+                    cache_binary=True,
                 )
-                raw_bytes = detail.get("binary")
-                if not isinstance(raw_bytes, (bytes, bytearray)):
-                    raise ValidationError(f"Item {args.id!r} does not carry a binary asset for --raw")
-                sys.stdout.buffer.write(raw_bytes)
-                sys.stdout.buffer.flush()
+                _print_json(detail)
                 return 0
 
-            detail = kernel.call_tool(
-                "get",
-                id=args.id,
-                context_messages=args.context,
-                include_binary=False,
-                cache_binary=True,
-            )
-            _print_json(detail)
-            return 0
+            if command == "auth":
+                if args.auth_command == "set":
+                    if args.stdin or not sys.stdin.isatty():
+                        secret = sys.stdin.read().rstrip("\r\n")
+                    else:
+                        secret = getpass.getpass(f"Enter secret for {args.source}.{args.key}: ")
+                    if not secret:
+                        raise ValidationError("Secret value cannot be empty")
+                    kernel.credentials.set(args.source, args.key, secret)
+                    _print_json({"source": args.source, "key": args.key, "stored": True})
+                    return 0
 
-        if command == "auth":
-            if args.auth_command == "set":
-                if args.stdin or not sys.stdin.isatty():
-                    secret = sys.stdin.read().rstrip("\r\n")
-                else:
-                    secret = getpass.getpass(f"Enter secret for {args.source}.{args.key}: ")
-                if not secret:
-                    raise ValidationError("Secret value cannot be empty")
-                kernel.credentials.set(args.source, args.key, secret)
-                _print_json({"source": args.source, "key": args.key, "stored": True})
-                return 0
+                if args.auth_command == "list":
+                    _print_json({"source": args.source, "keys": kernel.credentials.list_keys(args.source)})
+                    return 0
 
-            if args.auth_command == "list":
-                _print_json({"source": args.source, "keys": kernel.credentials.list_keys(args.source)})
-                return 0
+                if args.auth_command == "delete":
+                    removed = kernel.credentials.delete(args.source, args.key)
+                    _print_json({"source": args.source, "key": args.key, "deleted": removed})
+                    return 0
 
-            if args.auth_command == "delete":
-                removed = kernel.credentials.delete(args.source, args.key)
-                _print_json({"source": args.source, "key": args.key, "deleted": removed})
-                return 0
-
-        raise ValidationError(f"Unhandled command: {command!r}")
+            raise ValidationError(f"Unhandled command: {command!r}")
+        finally:
+            kernel.close()
 
     except Exception as exc:
         err_payload = {"error": type(exc).__name__, "message": str(exc)}
         sys.stderr.write(json.dumps(err_payload, ensure_ascii=False) + "\n")
         return 1
-    finally:
-        kernel.close()
