@@ -99,8 +99,10 @@ class SourceContext:
         credentials: Mapping[str, str],
         data: dict[str, Any],
         on_transition: Callable[[str], None] | None = None,
+        pipeline_refs: Iterable[str] = (),
     ) -> None:
         self.source = source
+        self.pipeline_refs = frozenset(pipeline_refs)
         self._store = store
         self.credentials = credentials
         self.data = data

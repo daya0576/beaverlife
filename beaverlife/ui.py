@@ -283,6 +283,7 @@ def render_welcome_markdown(
             f"{cli_cmd} start {src_id}" + {
                 "wechat": " [-p mode=history|live]",
                 "rss": " -p url=<public-https-feed>",
+                "apple-mail": " -p path=<local-account-directory> -p account=<display-label>",
             }.get(src_id, ""),
             f"{cli_cmd} status <pipeline_id>",
             f"{cli_cmd} act <pipeline_id> <action> [-p key=value]",

@@ -104,6 +104,9 @@ function buildPrompt(src, option) {
   if (src.source === "rss") {
     return `Read ${url} and help me add RSS or Atom feeds. Ask for the public feed URLs if missing. Check existing RSS connections first. Start one new pipeline per new URL with -p url=... and import each by its pipeline ID.`;
   }
+  if (src.source === "apple-mail") {
+    return `Read ${url} and help me add Apple Mail accounts. Check existing pipelines for overlapping paths, including whole-library imports. Confirm each local account directory and display label with me first. Start one new pipeline per new account with -p path=... -p account=... and import by pipeline ID. Never default to the whole library.`;
+  }
   const setup = option?.setup ? " " + option.setup.prompt : "";
   return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${setup} Keep existing pipelines separate.`;
 }
@@ -134,9 +137,12 @@ function renderSourcePicker(list) {
 
 function importSummary(pipe, source) {
   const parts = [];
-  // Source totals are attributable only when this row owns all its archives.
-  if (pipe.l0_count > 0 && pipe.l0_count === source?.l0_count && source.l1_count > 0) {
-    parts.push(countHtml(source.l1_count) + (source.l1_count === 1 ? " record" : " records"));
+  // Only use source totals when this row owns all its archives.
+  const records = pipe.flow?.l1_by_type
+    ? Object.values(pipe.flow.l1_by_type).reduce((sum, n) => sum + n, 0)
+    : pipe.l0_count === source?.l0_count ? source?.l1_count : 0;
+  if (pipe.l0_count > 0 && records > 0) {
+    parts.push(countHtml(records) + (records === 1 ? " record" : " records"));
   } else if (pipe.l0_count > 0) {
     parts.push(countHtml(pipe.l0_count) + (pipe.l0_count === 1 ? " archive" : " archives"));
   }
@@ -184,35 +190,65 @@ function renderImportDetails(pipe, steps) {
     </div>`;
 }
 
-function renderPipelineCard(pipe, source, expanded) {
+const addLabels = { rss: "Add feed", "apple-mail": "Add account" };
+
+function platformTag(pipe) {
+  return pipe.platform ? `<span class="platform-tag">${esc(pipe.platform)}</span>` : "";
+}
+
+function renderConnections(rows, sources, expanded) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = addLabels[row.source] ? row.source : row;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return Array.from(groups.values(), pipes => {
+    const first = pipes[0];
+    const source = sources.get(first.source);
+    const add = addLabels[first.source];
+    const cards = pipes.map(pipe => renderPipelineCard(pipe, source, expanded, !!add)).join("");
+    if (!add) return `<div class="source-row">${cards}</div>`;
+    return `
+      <section class="source-row source-group">
+        <header>
+          ${renderSourceIcon(first)}
+          <h2 class="src-title"><strong>${esc(source.title)}</strong>${platformTag(first)}</h2>
+          <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(source))}"
+                  aria-label="Copy prompt: ${add} to ${esc(source.title)}">
+            <span>+ ${add}</span><span class="tile-feedback">Copied</span>
+          </button>
+        </header>
+        ${cards}
+      </section>`;
+  }).join("");
+}
+
+function renderPipelineCard(pipe, source, expanded, grouped) {
   const steps = pipe.steps || [];
-  const tag = pipe.platform ? `<span class="platform-tag">${esc(pipe.platform)}</span>` : "";
-  const feed = pipe.source === "rss" && source && pipe.title !== source.title ? pipe.title : "";
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
   const state = pipe.category === "failed" ? '<span class="sync-error">Failed</span>'
     : pipe.category === "running" ? "Running"
     : pipe.category === "idle" && steps.at(-1)?.status === "waiting" ? "Awaiting processing" : "";
-  const summary = [esc(feed), progress, state].filter(Boolean).join(" · ");
+  const summary = [progress, state].filter(Boolean).join(" · ");
   const key = pipe.pipeline_id + ":" + (pipe.platform || "");
   const open = expanded.get(key);
-  const title = esc(feed ? source.title : pipe.title || pipe.source);
+  const title = esc(pipe.title || pipe.source);
   return `
-    <div class="source-row">
       <details data-pipeline="${esc(key)}" ${open ? "open" : ""}>
         <summary>
-          ${renderSourceIcon(pipe)}
+          ${grouped ? "" : renderSourceIcon(pipe)}
           <span class="src-meta">
-            <span class="src-title"><strong>${title}</strong>${tag}</span>
+            <span class="src-title"><strong>${title}</strong>${grouped ? "" : platformTag(pipe)}</span>
             ${summary ? `<span class="src-stats">${summary}</span>` : ""}
           </span>
           ${renderLiveDays(pipe)}
         </summary>
         ${renderImportDetails(pipe, steps)}
-        ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${esc(feed || pipe.title || pipe.source)}">
+        ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
           <span>Copy to continue</span><span class="tile-feedback">Copied</span>
         </button>`}
-      </details>
-    </div>`;
+      </details>`;
 }
 
 function copyText(text) {
@@ -290,7 +326,7 @@ function render(snap) {
   );
   flow.update(list, byType, rows);
   document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
-  connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
+  connected.innerHTML = renderConnections(rows, sources, expanded);
 
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }

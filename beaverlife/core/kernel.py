@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import json
 import os
@@ -284,6 +284,7 @@ class Kernel:
         source: str,
         data: dict[str, Any],
         on_transition: Callable[[str], None] | None = None,
+        pipeline_refs: Iterable[str] = (),
     ) -> SourceContext:
         return SourceContext(
             source=source,
@@ -291,6 +292,7 @@ class Kernel:
             credentials=self.credentials.get_for_source(source),
             data=data,
             on_transition=on_transition,
+            pipeline_refs=pipeline_refs,
         )
 
     def _make_transform_ctx(self, source: str, ext: TransformExtension) -> TransformContext:
@@ -707,7 +709,9 @@ class Kernel:
             row.title = ext.pipeline_title(intermediate_state, work_data)
             self.store.save_pipeline(row)
 
-        ctx = self._make_source_ctx(source, work_data, on_transition=persist_intermediate)
+        ctx = self._make_source_ctx(
+            source, work_data, on_transition=persist_intermediate, pipeline_refs=row.l0_refs,
+        )
         current_view = ext.describe_state(pre_state, work_data, ctx)
         allowed_actions = {a.name for a in current_view.actions}
         if action not in allowed_actions:

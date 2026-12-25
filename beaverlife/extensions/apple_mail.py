@@ -72,14 +72,54 @@ class AppleMailToL0(SnapshotSource):
     records_label = "Read mail & attachments (L1)"
     next_step = "Choose a mailbox or use the local Mail library."
     description = "Archive local EMLX or EML messages and embedded MIME attachments."
-    options = {"path": "Mail directory or message file (default: ~/Library/Mail)"}
-    hint = "Confirm Mail access before running import. Limit scope with -p path=... for a mailbox or file."
+    options = {
+        "path": "Local account directory, mailbox or message file (default: ~/Library/Mail)",
+        "account": "Display label for one account; requires its local directory in path",
+    }
+    hint = "Confirm Mail access and scope. For separate accounts, start one pipeline per account directory."
+
+    def _options(self, params):
+        data = super()._options(params)
+        if "account" in data:
+            if "path" not in data or Path(data["path"]) == Path("~/Library/Mail").expanduser():
+                raise IngestionError("Supply the local directory for this account with -p path=...")
+            data["account"] = data["account"].strip()
+        return data
+
+    def pipeline_title(self, state, data):
+        if data.get("account"):
+            return data["account"]
+        if data.get("path"):
+            path = Path(data["path"])
+            if path != Path("~/Library/Mail").expanduser():
+                return path.name
+        return "Local Mail library" if state == "done" else self.title
+
+    def describe_state(self, state, data, ctx):
+        view = super().describe_state(state, data, ctx)
+        if state == "done":
+            view.actions[0].params = {}
+        return view
+
+    def act(self, ctx, state, action, params):
+        scope = {key: ctx.data[key] for key in self.options if key in ctx.data}
+        inputs = {**scope, **params}
+        if state == "done" and params and self._options(inputs) != scope:
+            raise IngestionError("Start a new Apple Mail pipeline for a different account or path.")
+        return super().act(ctx, state, action, inputs)
 
     def capture(self, ctx: SourceContext) -> None:
         root = Path(ctx.data.get("path", "~/Library/Mail")).expanduser()
+        if ctx.data.get("account") and (
+            not root.is_dir() or root.resolve() == Path("~/Library/Mail").expanduser().resolve()
+        ):
+            raise IngestionError("Choose the local directory for one Mail account.")
         ctx.transition("scan_mail")
         known = set()
+        # A message already archived by another account still belongs to this one.
         for record in ctx.l0_records():
+            if record.ref not in ctx.pipeline_refs:
+                continue
             with ZipFile(ctx.l0_blob_path(record)) as archive:
                 known.update(archive.namelist())
         scanned = added = 0

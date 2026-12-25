@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from beaverlife.core.extension import IngestionError
 from beaverlife.core.kernel import Kernel
 from beaverlife.extensions import register_builtin_extensions
 
@@ -85,6 +86,29 @@ def test_mail_incremental_emlx_and_mime_attachment(kernel, tmp_path):
     assert item["body"] == "Résumé\n\nForecast & outlook"
     assert len(item["thread_context"]) == 2
     assert kernel.call_tool("get", id=item["attachment_refs"][0], include_binary=True)["binary"] == b"abc"
+
+
+def test_mail_accounts_track_shared_messages_independently(kernel, tmp_path):
+    with pytest.raises(IngestionError):
+        kernel.start_pipeline("apple-mail", {"account": "Work"})
+    ids = []
+    for label in ("Work", "Personal"):
+        folder = tmp_path / label
+        folder.mkdir()
+        (folder / "shared.eml").write_bytes(b"Message-ID: <shared@example.org>\n\nShared")
+        (folder / "own.eml").write_text(f"Message-ID: <{label}@example.org>\n\n{label}")
+        pipe = kernel.start_pipeline("apple-mail", {"account": label, "path": str(folder)})
+        assert pipe["title"] == label
+        ids.append(pipe["pipeline_id"])
+        assert kernel.act(ids[-1], "import")["data"]["stats"]["added"] == 2
+        assert kernel.act(ids[-1], "sync")["data"]["stats"]["added"] == 0
+
+    assert kernel.store.count_l1("apple-mail") == 3
+    for pipe in kernel.list_pipelines("apple-mail", include_connections=True):
+        assert pipe["connections"][0]["flow"]["l1_by_type"] == {"Message": 2}
+    changed = kernel.act(ids[0], "sync", {"path": str(tmp_path / "Personal")})
+    assert changed["category"] == "failed"
+    assert changed["data"]["path"] == str(tmp_path / "Work")
 
 
 def test_missing_mail_can_resume_with_corrected_input(kernel, tmp_path):

@@ -42,6 +42,12 @@ terminal may need Full Disk Access. Do not change permissions automatically.
 | `apple-mail` | `~/Library/Mail` | `-p path=/path/to/mailbox` or one EMLX/EML file |
 | `rss` | No default; one connection per RSS or Atom feed | `-p url=https://example.org/feed.xml` (required on start or first import) |
 
+For separate Apple Mail accounts, check `beaverlife pipelines --source apple-mail`
+first. Confirm each local account directory and a short display label with the user.
+Run `beaverlife start apple-mail -p path=/path/to/account -p account=Work` once
+per new account, then import and sync by pipeline ID. The label does not filter
+mail. A whole-library import overlaps these directories and cannot be split retroactively.
+
 For multiple feeds, check `beaverlife pipelines --source rss` first. Run
 `beaverlife start rss -p url=<public-https-feed>` for each new URL, then use
 the returned pipeline ID for `import` and later `sync`. Do not reuse one

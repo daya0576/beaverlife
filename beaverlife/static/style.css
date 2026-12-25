@@ -131,8 +131,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .source-row{position:relative;overflow-wrap:anywhere}
 .source-row + .source-row{border-top:1px solid var(--border-soft)}
 .source-row summary{gap:10px;padding:10px 12px}
-.source-row:first-child summary{border-radius:9px 9px 0 0}
-.source-row:last-child details:not([open]) summary{border-bottom-left-radius:9px;border-bottom-right-radius:9px}
+.source-row:first-child details:first-child summary{border-radius:9px 9px 0 0}
+.source-row:last-child details:last-child:not([open]) summary{border-bottom-left-radius:9px;border-bottom-right-radius:9px}
 .source-row summary:hover,#add-source summary:hover{background:var(--hover-bg)}
 .source-row summary::before{content:"";width:6px;height:6px;flex:none;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-right:4px}
 .source-row details[open] summary::before{transform:rotate(45deg)}
@@ -148,6 +148,13 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .continue-btn:hover{border-color:var(--muted)}
 .continue-btn span{grid-area:1/1}
 .continue-btn.copied span:first-child{visibility:hidden}
+.source-group header{display:flex;align-items:center;gap:10px;padding:10px 12px 4px 36px}
+.source-group h2{margin:0}
+.source-group header .continue-btn{margin:0 0 0 auto;flex:none}
+.source-group summary{padding:7px 12px 7px 54px}
+.source-group summary strong{font-size:14px;font-weight:500}
+.source-group summary .src-title{flex:1;min-width:min(160px,100%)}
+.source-group details:last-child{padding-bottom:4px}
 #add-source{margin-top:12px}
 #add-source summary{gap:8px;color:var(--muted);font-weight:500;padding:8px 12px;border-radius:9px;border:1px dashed var(--border);justify-content:center}
 #add-source summary::before{content:"+";font-size:18px;line-height:1}
@@ -313,6 +320,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .samples pre{margin:0;font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--code-bg);padding:10px}
 @media(max-width:600px){
   .source-row summary{gap:7px;padding:6px 9px;min-height:62px}
+  .source-group header{gap:7px;padding:9px 9px 3px}
+  .source-group summary{padding-left:26px;min-height:48px}
   .src-title{gap:2px 6px}
   .src-title .platform-tag{font-size:11px;padding:1px 5px}
   .continue-btn{font-size:12px;padding:4px 8px}
