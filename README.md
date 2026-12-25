@@ -14,6 +14,7 @@ Personal data as context for AI agents.
 | 0006 | [Core Boundary](docs/adr/en/0006-core-extension-boundary.md) | The core holds only what every extension needs. |
 | 0007 | [Self-Evolution](docs/adr/en/0007-self-evolution-agent-issue.md) | Agents suggest an issue for any problem or user complaint via injected context. |
 | 0008 | [Static Web UI](docs/adr/en/0008-static-web-ui.md) | A native browser frontend and Python JSON API ship together without a frontend build step. |
+| 0009 | [Static Demo](docs/adr/en/0009-static-demo.md) | The public demo uses real counts, fictional records and no personal API. |
 
 ## Quick Start
 

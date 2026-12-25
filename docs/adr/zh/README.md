@@ -16,3 +16,4 @@
 | [ADR-0006](0006-core-extension-boundary.md) | Core 边界 |
 | [ADR-0007](0007-self-evolution-agent-issue.md) | 自我进化 |
 | [ADR-0008](0008-static-web-ui.md) | 静态网页界面 |
+| [ADR-0009](0009-static-demo.md) | 静态演示 |

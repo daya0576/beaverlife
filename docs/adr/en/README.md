@@ -16,3 +16,4 @@ As AI grows more capable, a carefully engineered memory system is often worse th
 | [ADR-0006](0006-core-extension-boundary.md) | Core Boundary |
 | [ADR-0007](0007-self-evolution-agent-issue.md) | Self-Evolution |
 | [ADR-0008](0008-static-web-ui.md) | Static Web UI |
+| [ADR-0009](0009-static-demo.md) | Static Demo |
