@@ -1,4 +1,4 @@
-# Personal Context System ADRs
+# beaverlife ADRs
 
 ## Vision
 
