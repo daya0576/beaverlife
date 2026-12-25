@@ -92,6 +92,7 @@ def build_snapshot(
                     "source": source_name,
                     "title": ext.title or source_name,
                     "description": ext.description,
+                    "icon": ext.icon or source_name,
                     "state": ext.initial_state,
                     "category": view.category,
                     "progress": view.progress,
@@ -314,9 +315,12 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .ver{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 
 .tabs{display:flex;flex-direction:column;gap:3px}
-.tab-btn{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:transparent;color:var(--muted);font:13.5px/1.4 inherit;padding:7px 10px;border-radius:6px;cursor:pointer;text-align:left}
+.tab-btn{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:transparent;color:var(--muted);font:13.5px/1.4 inherit;padding:8px 10px;border-radius:6px;cursor:pointer;text-align:left}
 .tab-btn:hover{background:var(--hover-bg);color:var(--fg)}
 .tab-btn.active{background:var(--active-bg);color:var(--fg);font-weight:500}
+.tab-left{display:flex;align-items:center;gap:9px}
+.tab-left svg{flex-shrink:0;opacity:.85}
+.tab-btn.active .tab-left svg{opacity:1}
 .tab-count{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 
 .main{padding:34px 48px 72px;max-width:920px;width:100%}
@@ -352,15 +356,19 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .bar-fill{height:100%;background:var(--fg);border-radius:3px;opacity:.72}
 .type-num{text-align:right;width:90px;color:var(--muted)}
 
-.src-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:4px}
-.src-title-wrap{display:flex;align-items:baseline;gap:8px}
+.src-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
+.src-ident{display:flex;align-items:flex-start;gap:13px;min-width:0}
+.src-icon{width:36px;height:36px;border-radius:8px;background:var(--code-bg);border:1px solid var(--border);display:grid;place-items:center;flex-shrink:0;color:var(--fg)}
+.src-icon.wechat{color:#1aad19;background:rgba(26,173,25,.08);border-color:rgba(26,173,25,.22)}
+.src-meta{min-width:0}
+.src-title-wrap{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
 .src-title{font-size:15.5px;font-weight:600}
 .src-slug{font-size:12px;color:var(--dim)}
-.status{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.status{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px}
 .status.ok{color:var(--ok)}
 .status.active{color:var(--fg);font-weight:500}
 .status.err{color:var(--err)}
-.src-desc{margin:0 0 14px;color:var(--muted);font-size:13.5px}
+.src-desc{margin:0;color:var(--muted);font-size:13.5px}
 
 .prompt-row{display:flex;align-items:center;gap:10px;background:var(--code-bg);border:1px solid var(--border-soft);padding:8px 9px 8px 12px;border-radius:6px}
 .prompt-text{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--fg);user-select:all}
@@ -389,10 +397,16 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
     </div>
     <nav class="tabs" aria-label="Navigation">
       <button class="tab-btn active" type="button" data-tab="home">
-        <span>Home</span>
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>Home</span>
+        </span>
       </button>
       <button class="tab-btn" type="button" data-tab="sources">
-        <span>Data Sources</span>
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
+          <span>Data Sources</span>
+        </span>
         <span class="tab-count" id="nav-src-count"></span>
       </button>
     </nav>
@@ -428,6 +442,20 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
+
+const SOURCE_ICONS = {
+  wechat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 4C5.22 4 2 6.69 2 10c0 1.89 1.05 3.57 2.7 4.67l-.68 2.05a.35.35 0 0 0 .5.42l2.36-1.36c.74.19 1.52.29 2.32.29.31 0 .62-.02.92-.05A5.46 5.46 0 0 1 9.8 14.2c0-3.22 3.13-5.82 7-5.82.19 0 .38.01.57.02C16.59 5.86 13.23 4 9.2 4Zm-2.4 3.9a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/><path d="M16.8 9.6c-3.31 0-6 2.24-6 5s2.69 5 6 5c.66 0 1.3-.09 1.9-.25l1.94 1.12a.3.3 0 0 0 .43-.35l-.56-1.69C21.89 17.51 22.8 16.12 22.8 14.6c0-2.76-2.69-5-6-5Zm-2 2.95a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>',
+  photo: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  document: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>',
+  default: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>'
+};
+
+function renderSourceIcon(src) {
+  const key = String(src.icon || src.source || "").toLowerCase();
+  const svg = SOURCE_ICONS[key] || SOURCE_ICONS.default;
+  const cls = SOURCE_ICONS[key] ? "src-icon " + esc(key) : "src-icon";
+  return '<div class="' + cls + '">' + svg + "</div>";
+}
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -570,13 +598,18 @@ function render(snap) {
     return (
       '<div class="panel">' +
         '<div class="src-head">' +
-          '<div class="src-title-wrap">' +
-            '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
-            '<code class="src-slug">' + esc(src.source) + "</code>" +
+          '<div class="src-ident">' +
+            renderSourceIcon(src) +
+            '<div class="src-meta">' +
+              '<div class="src-title-wrap">' +
+                '<span class="src-title">' + esc(src.title || src.source) + "</span>" +
+                '<code class="src-slug">' + esc(src.source) + "</code>" +
+              "</div>" +
+              (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
+            "</div>" +
           "</div>" +
           '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
         "</div>" +
-        (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
         '<div class="prompt-row">' +
           '<code class="prompt-text" id="p-' + idx + '">' + esc(prompt) + "</code>" +
           '<button class="copy-btn" type="button" data-idx="' + idx + '">Copy</button>' +

@@ -410,6 +410,7 @@ class Kernel:
                     "source": source,
                     "title": ext.title or source,
                     "description": ext.description,
+                    "icon": ext.icon or source,
                     "state": st["state"],
                     "category": st["category"],
                     "progress": st["progress"],
