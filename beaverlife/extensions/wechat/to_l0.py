@@ -469,56 +469,23 @@ class WechatToL0(SourceExtension):
     group = "Message"
     initial_state = "await_iphone_backup"
 
-    HISTORY_STEPS = (
+    steps = (
         StepSpec("await_iphone_backup", "iPhone Backup"),
         StepSpec("await_zip_export", "Export Archive"),
-        StepSpec("await_import", "Import Archive", states=("await_import", "storing")),
-        StepSpec("done", "Completed"),
+        StepSpec("await_import", "Import Archive", states=("await_import", "storing", "done")),
+        StepSpec("await_db_key", "Database Key", states=("await_desktop_login", "await_db_key")),
+        StepSpec("await_sync", "Live Sync", states=("await_sync", "syncing", "live_done")),
     )
-    LIVE_STEPS = (
-        StepSpec("await_desktop_login", "Desktop Login"),
-        StepSpec("await_db_key", "Database Key"),
-        StepSpec("await_sync", "Incremental Sync", states=("await_sync", "syncing")),
-        StepSpec("live_done", "Synced"),
-    )
-    steps = HISTORY_STEPS
 
     def new_pipeline(self, params: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-        mode = str(params.get("mode") or "history").strip().lower()
+        init_data: dict[str, Any] = {}
+        label = params.get("label") or params.get("pipeline_title")
+        if isinstance(label, str) and label.strip():
+            init_data["pipeline_title"] = label.strip()
+        mode = str(params.get("mode") or "").strip().lower()
         if mode == "live":
-            return "await_desktop_login", {
-                "mode": "live",
-                "pipeline_title": "WeChat · Desktop Live",
-            }
-        return "await_iphone_backup", {
-            "mode": "history",
-            "pipeline_title": "WeChat · History Archive",
-        }
-
-    def steps_for(self, state: str, data: Mapping[str, Any]) -> tuple[StepSpec, ...]:
-        if data.get("mode") == "live" or state in {
-            "await_desktop_login",
-            "await_db_key",
-            "await_sync",
-            "syncing",
-            "live_done",
-        }:
-            return self.LIVE_STEPS
-        return self.HISTORY_STEPS
-
-    def pipeline_title(self, state: str, data: Mapping[str, Any]) -> str:
-        custom = data.get("pipeline_title")
-        if isinstance(custom, str) and custom.strip():
-            return custom.strip()
-        if data.get("mode") == "live" or state in {
-            "await_desktop_login",
-            "await_db_key",
-            "await_sync",
-            "syncing",
-            "live_done",
-        }:
-            return "WeChat · Desktop Live"
-        return "WeChat · History Archive"
+            return "await_desktop_login", init_data
+        return "await_iphone_backup", init_data
 
     def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
         has_key = bool(ctx.credentials.get("db_key"))
@@ -526,12 +493,12 @@ class WechatToL0(SourceExtension):
             case "await_iphone_backup":
                 return StateView(
                     category="waiting",
-                    progress="1/3",
+                    progress="1/5",
                     hint=(
                         "Guide the user to connect iPhone to Mac and run an unencrypted local backup in Finder "
                         "(or pass backup_dir pointing to a backup folder on external SSD), then call check_backup. "
-                        "If the user already completed the backup and exported a WeChat zip, call skip_to_import "
-                        "or import_zip directly."
+                        "If an exported WeChat zip is already available, call skip_to_import / import_zip; "
+                        "to skip history archive and set up Desktop WeChat live sync directly, call check_client."
                     ),
                     actions=[
                         ActionSpec(
@@ -549,12 +516,17 @@ class WechatToL0(SourceExtension):
                             description="Directly validate and import an already-exported WeChat zip archive",
                             params={"zip_path": "Local path to exported WeChat zip"},
                         ),
+                        ActionSpec(
+                            name="check_client",
+                            description="Skip iPhone archive and inspect local Desktop WeChat xwechat_files for live sync",
+                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
+                        ),
                     ],
                 )
             case "await_zip_export":
                 return StateView(
                     category="waiting",
-                    progress="2/3",
+                    progress="2/5",
                     hint=(
                         f"Verified unencrypted iPhone backup ({data.get('device_name', 'iPhone')}, "
                         f"iOS {data.get('ios_version', '?')}, {data.get('backup_time', '?')}, "
@@ -590,7 +562,7 @@ class WechatToL0(SourceExtension):
                 zip_hint = f" (staged path: {saved_zip})" if saved_zip else ""
                 return StateView(
                     category="waiting",
-                    progress="3/3",
+                    progress="3/5",
                     hint=(
                         f"Ready to import exported WeChat archive{zip_hint}. "
                         "Call import_zip with zip_path to validate, store into L0, and normalize into L1 and search."
@@ -611,24 +583,32 @@ class WechatToL0(SourceExtension):
             case "storing":
                 return StateView(
                     category="running",
-                    progress="3/3",
+                    progress="3/5",
                     hint="Packaging, validating, and storing WeChat archive into L0...",
                     actions=[],
                 )
             case "done":
                 return StateView(
                     category="idle",
-                    progress="3/3",
-                    hint=f"WeChat archive imported into L0 ({data.get('last_l0_ref', 'ok')}).",
+                    progress="3/5",
+                    hint=(
+                        f"WeChat history archive imported into L0 ({data.get('last_l0_ref', 'ok')}). "
+                        "Call check_client (or import_sync) to continue into Desktop WeChat incremental live sync."
+                    ),
                     actions=[
                         ActionSpec(
-                            name="start_new_import",
-                            description="Reset this pipeline to step 1",
-                            params={},
+                            name="check_client",
+                            description="Continue into step 4 to set up Desktop WeChat incremental live sync",
+                            params={"wechat_dir": "Optional path to xwechat_files or account directory"},
+                        ),
+                        ActionSpec(
+                            name="import_sync",
+                            description="Directly append an incremental WeChat Live sync package (.jsonl, .json, or .zip)",
+                            params={"sync_path": "Local path to incremental sync file"},
                         ),
                         ActionSpec(
                             name="skip_to_import",
-                            description="Jump directly to step 3 for another exported WeChat zip",
+                            description="Re-open step 3 for another exported WeChat zip",
                             params={"zip_path": "Optional local path to exported WeChat zip"},
                         ),
                         ActionSpec(
@@ -636,12 +616,17 @@ class WechatToL0(SourceExtension):
                             description="Import an additional WeChat export zip directly",
                             params={"zip_path": "Local path to exported WeChat zip"},
                         ),
+                        ActionSpec(
+                            name="start_new_import",
+                            description="Reset this pipeline to step 1",
+                            params={},
+                        ),
                     ],
                 )
             case "await_desktop_login":
                 return StateView(
                     category="waiting",
-                    progress="1/3",
+                    progress="4/5",
                     hint=(
                         "Ensure macOS Desktop WeChat is logged in locally, then call check_client "
                         "to inspect xwechat_files databases; or call skip_to_sync / import_sync directly "
@@ -677,7 +662,7 @@ class WechatToL0(SourceExtension):
                 )
                 return StateView(
                     category="waiting",
-                    progress="2/3",
+                    progress="4/5",
                     hint=(
                         f"Detected desktop WeChat databases ({data.get('message_dbs', 0)} encrypted shards, "
                         f"updated {data.get('latest_mtime', '?')}, client {proc_note}). {key_note}"
@@ -710,7 +695,7 @@ class WechatToL0(SourceExtension):
                 staged_note = f" (staged: {staged})" if staged else ""
                 return StateView(
                     category="waiting",
-                    progress="3/3",
+                    progress="5/5",
                     hint=(
                         f"Ready for incremental WeChat Live sync{staged_note}. "
                         "Call sync_desktop to decrypt local xwechat_files with db_key, or import_sync with sync_path."
@@ -739,7 +724,7 @@ class WechatToL0(SourceExtension):
             case "syncing":
                 return StateView(
                     category="running",
-                    progress="3/3",
+                    progress="5/5",
                     hint="Appending incremental WeChat Live package into L0 and updating L1...",
                     actions=[],
                 )
@@ -748,7 +733,7 @@ class WechatToL0(SourceExtension):
                 watermark = f", covered until {until}" if until else ""
                 return StateView(
                     category="idle",
-                    progress="3/3",
+                    progress="5/5",
                     hint=f"WeChat Live synced ({data.get('last_l0_ref', 'ok')}{watermark}).",
                     actions=[
                         ActionSpec(
@@ -840,11 +825,19 @@ class WechatToL0(SourceExtension):
             case ("done", "start_new_import"):
                 return "await_iphone_backup"
 
-            case ("await_desktop_login" | "await_db_key" | "await_sync" | "live_done", "check_client"):
+            case (
+                "await_iphone_backup"
+                | "await_zip_export"
+                | "await_import"
+                | "done"
+                | "await_desktop_login"
+                | "await_db_key"
+                | "await_sync"
+                | "live_done",
+                "check_client",
+            ):
                 cinfo = inspect_desktop_wechat_client(params.get("wechat_dir"))
                 ctx.data.update(
-                    mode="live",
-                    pipeline_title="WeChat · Desktop Live",
                     wechat_root=cinfo.wechat_root,
                     message_dbs=cinfo.message_dbs,
                     encrypted=cinfo.encrypted,
@@ -861,9 +854,14 @@ class WechatToL0(SourceExtension):
                 ctx.data["key_count"] = len(keys)
                 return "await_sync"
 
-            case ("await_desktop_login" | "await_db_key" | "live_done", "skip_to_sync"):
-                ctx.data["mode"] = "live"
-                ctx.data.setdefault("pipeline_title", "WeChat · Desktop Live")
+            case (
+                "await_iphone_backup"
+                | "done"
+                | "await_desktop_login"
+                | "await_db_key"
+                | "live_done",
+                "skip_to_sync",
+            ):
                 maybe_sync = params.get("sync_path")
                 if isinstance(maybe_sync, str) and maybe_sync.strip():
                     ctx.data["sync_path"] = str(Path(maybe_sync).expanduser().resolve())
@@ -895,9 +893,15 @@ class WechatToL0(SourceExtension):
                     ctx.data["covered_until"] = meta["covered_until"]
                 return "live_done"
 
-            case ("await_desktop_login" | "await_db_key" | "await_sync" | "live_done", "import_sync"):
-                ctx.data["mode"] = "live"
-                ctx.data.setdefault("pipeline_title", "WeChat · Desktop Live")
+            case (
+                "await_iphone_backup"
+                | "done"
+                | "await_desktop_login"
+                | "await_db_key"
+                | "await_sync"
+                | "live_done",
+                "import_sync",
+            ):
                 sync_path = params.get("sync_path") or ctx.data.get("sync_path")
                 if not sync_path or not isinstance(sync_path, str):
                     raise IngestionError(

@@ -112,7 +112,7 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 # Valid backup -> advances to 2/3 await_zip_export and persists backup info
                 st_ready = kernel.act("wechat", "check_backup", {"backup_dir": str(ok_backup)})
                 self.assertEqual(st_ready["state"], "await_zip_export")
-                self.assertEqual(st_ready["progress"], "2/3")
+                self.assertEqual(st_ready["progress"], "2/5")
                 self.assertEqual(st_ready["data"]["device_name"], "Test iPhone")
                 self.assertEqual(st_ready["data"]["message_dbs"], 1)
 
@@ -463,22 +463,25 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
             try:
                 register_builtin_extensions(kernel)
 
-                # Pipeline 1: History Archive (1:N independent pipeline run)
-                p_hist = kernel.start_pipeline("wechat", {"mode": "history"})
-                self.assertEqual(p_hist["pipeline_id"], "wechat-1")
-                self.assertEqual(p_hist["title"], "WeChat · History Archive")
+                # Unified WeChat pipeline (wechat-1): History Archive (steps 1-3) -> Live Sync (steps 4-5)
+                p_wx = kernel.start_pipeline("wechat")
+                self.assertEqual(p_wx["pipeline_id"], "wechat-1")
+                self.assertEqual(p_wx["title"], "WeChat")
 
                 jumped = kernel.act("wechat-1", "skip_to_import", {"zip_path": str(manifest_zip)})
                 self.assertEqual(jumped["state"], "await_import")
-                self.assertEqual(jumped["progress"], "3/3")
+                self.assertEqual(jumped["progress"], "3/5")
                 self.assertEqual(
                     [s["status"] for s in jumped["steps"]],
-                    ["done", "done", "waiting", "pending"],
+                    ["done", "done", "waiting", "pending", "pending"],
                 )
 
                 done_hist = kernel.act("wechat-1", "import_zip")
                 self.assertEqual(done_hist["state"], "done")
-                self.assertEqual([s["status"] for s in done_hist["steps"]], ["done", "done", "done", "done"])
+                self.assertEqual(
+                    [s["status"] for s in done_hist["steps"]],
+                    ["done", "done", "done", "pending", "pending"],
+                )
 
                 # Search OpenIM contact + quoted XML message
                 hits = kernel.call_tool("search", query="ADR-0004", entity="Carol Work")
@@ -490,30 +493,33 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 self.assertEqual(raw_img, png_bytes)
                 self.assertEqual(img_mime, "image/png")
 
-                # Pipeline 2: Desktop Live (independent pipeline under unified 'wechat' source)
-                p_live = kernel.start_pipeline("wechat", {"mode": "live"})
-                self.assertEqual(p_live["pipeline_id"], "wechat-2")
-                self.assertEqual(p_live["title"], "WeChat · Desktop Live")
-
-                live_s1 = kernel.act("wechat-2", "check_client", {"wechat_dir": str(root / "xwechat_files")})
+                # Continue same wechat-1 pipeline into step 4 (Database Key) -> step 5 (Live Sync)
+                live_s1 = kernel.act("wechat-1", "check_client", {"wechat_dir": str(root / "xwechat_files")})
                 self.assertEqual(live_s1["state"], "await_db_key")
-                self.assertEqual(live_s1["progress"], "2/3")
+                self.assertEqual(live_s1["progress"], "4/5")
+                self.assertEqual(
+                    [s["status"] for s in live_s1["steps"]],
+                    ["done", "done", "done", "waiting", "pending"],
+                )
 
                 kernel.credentials.set("wechat", "db_key", "a" * 64)
-                live_s2 = kernel.act("wechat-2", "verify_key")
+                live_s2 = kernel.act("wechat-1", "verify_key")
                 self.assertEqual(live_s2["state"], "await_sync")
-                self.assertEqual(live_s2["progress"], "3/3")
+                self.assertEqual(live_s2["progress"], "5/5")
 
-                live_done = kernel.act("wechat-2", "import_sync", {"sync_path": str(live_jsonl)})
+                live_done = kernel.act("wechat-1", "import_sync", {"sync_path": str(live_jsonl)})
                 self.assertEqual(live_done["state"], "live_done")
                 self.assertEqual(live_done["category"], "idle")
+                self.assertEqual(
+                    [s["status"] for s in live_done["steps"]],
+                    ["done", "done", "done", "done", "done"],
+                )
+                self.assertEqual(len(live_done["l0_refs"]), 2)
 
-                # Both pipelines persist independently with their own L0 refs and titles
-                pipes = kernel.list_pipelines("wechat")
-                self.assertEqual([p["pipeline_id"] for p in pipes], ["wechat-2", "wechat-1"])
-                self.assertEqual([p["state"] for p in pipes], ["live_done", "done"])
-                self.assertEqual(len(pipes[0]["l0_refs"]), 1)
-                self.assertEqual(len(pipes[1]["l0_refs"]), 1)
+                # A second account can still open an independent wechat-2 pipeline (1:N)
+                p_wx2 = kernel.start_pipeline("wechat", {"label": "WeChat · Account 2"})
+                self.assertEqual(p_wx2["pipeline_id"], "wechat-2")
+                self.assertEqual(p_wx2["title"], "WeChat · Account 2")
 
                 # Both historical and live messages live under unified 'wechat' source
                 live_hits = kernel.call_tool("search", query="Incremental live desktop", source="wechat")

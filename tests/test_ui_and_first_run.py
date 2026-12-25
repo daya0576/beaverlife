@@ -51,7 +51,7 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertEqual(welcome["sources"][0]["source"], "wechat")
             self.assertEqual(welcome["sources"][0]["title"], "WeChat")
             self.assertEqual(welcome["pipelines"], [])
-            self.assertEqual(len(welcome["sources"][0]["steps"]), 4)
+            self.assertEqual(len(welcome["sources"][0]["steps"]), 5)
 
             # 2. Start minimal Web UI against uninitialized config
             old_home = os.environ.get("HOME")
@@ -108,10 +108,10 @@ class UiAndFirstRunTest(unittest.TestCase):
                 kernel = Kernel(ssd_data)
                 try:
                     register_builtin_extensions(kernel)
-                    p1 = kernel.start_pipeline("wechat", {"mode": "history"})
-                    p2 = kernel.start_pipeline("wechat", {"mode": "live"})
+                    p1 = kernel.start_pipeline("wechat")
                     self.assertEqual(p1["pipeline_id"], "wechat-1")
-                    self.assertEqual(p2["pipeline_id"], "wechat-2")
+                    self.assertEqual(p1["title"], "WeChat")
+                    self.assertEqual(len(p1["steps"]), 5)
                 finally:
                     kernel.close()
 
@@ -119,12 +119,12 @@ class UiAndFirstRunTest(unittest.TestCase):
                     api_ready = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(api_ready["initialized"])
                 self.assertEqual(Path(api_ready["home"]), ssd_data.resolve())
-                self.assertEqual([p["pipeline_id"] for p in api_ready["pipelines"]], ["wechat-2", "wechat-1"])
+                self.assertEqual([p["pipeline_id"] for p in api_ready["pipelines"]], ["wechat-1"])
 
                 with urlopen(f"{base}/") as resp:
                     html_ready = resp.read().decode("utf-8")
-                self.assertIn("WeChat · History Archive", html_ready)
-                self.assertIn("WeChat · Desktop Live", html_ready)
+                self.assertIn("wechat-1", html_ready)
+                self.assertIn("Live Sync", html_ready)
                 self.assertIn("sm-box", html_ready)
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
