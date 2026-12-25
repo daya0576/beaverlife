@@ -326,6 +326,15 @@ def _fmt_num(val: Any) -> str:
     return f"{int(val or 0):,}"
 
 
+def _fmt_records(count: int) -> str:
+    if count < 1_000:
+        return str(count)
+    # Promote rounded 1000k to 1m, matching the live update formatter.
+    unit, suffix = (1_000_000, "m") if count >= 999_950 else (1_000, "k")
+    tenths = (count * 10 + unit // 2) // unit
+    return f"{tenths / 10:.1f}".removesuffix(".0") + suffix
+
+
 def _fmt_bytes(num_bytes: Any) -> str:
     b = float(num_bytes or 0)
     if b <= 0:
@@ -441,14 +450,14 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
         "</div>"
     )
 
+    total_l1 = max(0, int(totals.get("l1_records") or 0))
     metrics_html = (
         f'<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">{imported_sources} / {len(sources)}</div></div>'
         f'<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">{_fmt_num(totals.get("l0_archives"))}</div></div>'
         f'<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">{_esc(_fmt_bytes(totals.get("l0_bytes")))}</div></div>'
-        f'<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">{_fmt_num(totals.get("l1_records"))}</div></div>'
+        f'<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v" title="{_fmt_num(total_l1)}">{_fmt_records(total_l1)}</div></div>'
     )
 
-    total_l1 = max(0, int(totals.get("l1_records") or 0))
     type_rows: list[str] = []
     for prim in VALID_PRIMITIVE_TYPES:
         val = int(by_type.get(prim) or 0)
@@ -777,6 +786,12 @@ function fmtNum(n) {
   return Number(n || 0).toLocaleString("en-US");
 }
 
+function fmtRecords(count) {
+  if (count < 1000) return String(count);
+  const [unit, suffix] = count >= 999950 ? [1000000, "m"] : [1000, "k"];
+  return Math.round(count * 10 / unit) / 10 + suffix;
+}
+
 function fmtBytes(bytes) {
   const b = Number(bytes || 0);
   if (b <= 0) return "0 B";
@@ -932,13 +947,13 @@ function render(snap) {
       '<div class="kv-v">' + storageHtml + "</div>" +
     "</div>";
 
+  const totalL1 = Math.max(0, Number(totals.l1_records || 0));
   document.getElementById("metrics-grid").innerHTML =
     '<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">' + importedSources + " / " + list.length + "</div></div>" +
     '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + fmtNum(totals.l0_archives) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
-    '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + fmtNum(totals.l1_records) + "</div></div>";
+    '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v" title="' + fmtNum(totalL1) + '">' + fmtRecords(totalL1) + "</div></div>";
 
-  const totalL1 = Math.max(0, Number(totals.l1_records || 0));
   document.getElementById("type-table").innerHTML = PRIMITIVES.map(t => {
     const val = Number(byType[t] || 0);
     const pct = totalL1 > 0 ? Math.max(val > 0 ? 2 : 0, Math.round((val / totalL1) * 100)) : 0;
