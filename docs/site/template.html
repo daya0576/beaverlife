@@ -116,7 +116,7 @@ function renderNav(active) {
   document.getElementById("nav").innerHTML = DOCS.map(d => {
     if (d.id === "overview") return '<a href="#overview" class="idx' + (d.id === active ? " on" : "") + '">' + T[lang].index + "</a>";
     const n = d.id.replace("adr-", "");
-    const title = d[lang].title.replace(/^ADR-\d+:\s*/, "");
+    const title = d[lang].title.replace(/^ADR-\d+[:：]\s*/, "");
     return '<a href="#' + d.id + '" class="' + (d.id === active ? "on" : "") + '"><span class="n">' + n + "</span><span>" + esc(title) + "</span></a>";
   }).join("");
   document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
