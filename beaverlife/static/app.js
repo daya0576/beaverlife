@@ -143,12 +143,27 @@ function importSummary(pipe, source) {
   return parts.join(" · ");
 }
 
-function renderPipelineStatus(pipe, steps) {
-  if (pipe.category === "failed") return '<span class="status err">Failed</span>';
-  if (pipe.category === "running") return '<span class="status">Running</span>';
-  if (pipe.category !== "idle") return "";
-  if (steps.at(-1)?.status === "waiting") return '<span class="status">Awaiting processing</span>';
-  return `<span class="status ok">${!pipe.past && pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+const runLabels = {
+  success: ["✓", "Succeeded"],
+  failed: ["×", "Failed"],
+  running: ["…", "Running"],
+  unfinished: ["?", "No result"],
+  none: ["–", "No run"]
+};
+
+function renderLiveDays(pipe) {
+  if (pipe.past || !pipe.live_days?.length) return "";
+  const days = pipe.live_days.map(day => {
+    const [mark, label] = runLabels[day.status] || runLabels.none;
+    const when = day.date + (day.time ? " " + day.time : "");
+    const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + " new records" : "";
+    const detail = esc(when + " · " + label + delta);
+    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}">
+      <time datetime="${esc(day.date)}">${esc(day.date.slice(5).replace("-", "/"))}</time>
+      <span aria-hidden="true">${mark}</span>
+    </span>`;
+  }).join("");
+  return `<span class="live-days"><span>Live</span>${days}</span>`;
 }
 
 function renderImportDetails(pipe, steps) {
@@ -175,7 +190,10 @@ function renderPipelineCard(pipe, source, expanded) {
   const tag = pipe.platform ? `<span class="platform-tag">${esc(pipe.platform)}</span>` : "";
   const feed = pipe.source === "rss" && source && pipe.title !== source.title ? pipe.title : "";
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
-  const summary = [esc(feed), progress].filter(Boolean).join(" · ");
+  const state = pipe.category === "failed" ? '<span class="sync-error">Failed</span>'
+    : pipe.category === "running" ? "Running"
+    : pipe.category === "idle" && steps.at(-1)?.status === "waiting" ? "Awaiting processing" : "";
+  const summary = [esc(feed), progress, state].filter(Boolean).join(" · ");
   const key = pipe.pipeline_id + ":" + (pipe.platform || "");
   const open = expanded.get(key);
   const title = esc(feed ? source.title : pipe.title || pipe.source);
@@ -188,13 +206,13 @@ function renderPipelineCard(pipe, source, expanded) {
             <span class="src-title"><strong>${title}</strong>${tag}</span>
             ${summary ? `<span class="src-stats">${summary}</span>` : ""}
           </span>
-          ${renderPipelineStatus(pipe, steps)}
+          ${renderLiveDays(pipe)}
         </summary>
         ${renderImportDetails(pipe, steps)}
+        ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${esc(feed || pipe.title || pipe.source)}">
+          <span>Copy to continue</span><span class="tile-feedback">Copied</span>
+        </button>`}
       </details>
-      ${pipe.past ? "" : `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${esc(feed || pipe.title || pipe.source)}">
-        <span>Copy to continue</span><span class="tile-feedback">Copied</span>
-      </button>`}
     </div>`;
 }
 

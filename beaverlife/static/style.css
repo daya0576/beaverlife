@@ -123,7 +123,6 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .source-row{position:relative;overflow-wrap:anywhere}
 .source-row + .source-row{border-top:1px solid var(--border-soft)}
 .source-row summary{gap:10px;padding:10px 12px}
-.source-row:where(:has(.continue-btn)) summary{padding-right:150px}
 .source-row:first-child summary{border-radius:9px 9px 0 0}
 .source-row:last-child details:not([open]) summary{border-bottom-left-radius:9px;border-bottom-right-radius:9px}
 .source-row summary:hover,#add-source summary:hover{background:var(--hover-bg)}
@@ -137,7 +136,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .src-title{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px}
 .src-title strong{font-size:15px;font-weight:600}
 .src-stats{display:block;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
-.continue-btn{display:grid;place-items:center;position:absolute;top:10px;right:12px;font:inherit;font-size:12.5px;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer}
+.continue-btn{display:grid;place-items:center;margin:0 14px 12px auto;font:inherit;font-size:12.5px;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer}
 .continue-btn:hover{border-color:var(--muted)}
 .continue-btn span{grid-area:1/1}
 .continue-btn.copied span:first-child{visibility:hidden}
@@ -147,9 +146,13 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #add-source[open] summary::before{content:"−"}
 .src-icon{width:32px;height:32px;border-radius:8px;background:var(--code-bg);border:1px solid var(--border);display:grid;place-items:center;flex-shrink:0;color:var(--fg)}
 .src-icon.wechat{color:#1aad19;background:rgba(26,173,25,.08);border-color:rgba(26,173,25,.22)}
-.status{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
-.status.ok{color:var(--ok)}
-.status.err{color:var(--err)}
+.live-days{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.sync-day{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.sync-day>span{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--code-bg);font:600 13px/1 system-ui}
+.sync-day.success>span{color:var(--ok);background:color-mix(in srgb,var(--ok) 11%,var(--surface))}
+.sync-day.failed>span{color:var(--err);background:color-mix(in srgb,var(--err) 11%,var(--surface))}
+.sync-day.running>span{color:var(--fg);background:var(--active-bg)}
+.sync-error{color:var(--err)}
 .platform-tag{display:inline-block;margin:0;border-radius:5px;padding:2px 8px;font-size:12px;font-weight:500;color:var(--muted);background:var(--active-bg)}
 
 .import-details{border-top:1px solid var(--border-soft);padding:0 14px 12px}
@@ -178,8 +181,9 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .tile-feedback{font-size:11.5px;font-weight:500;color:var(--ok);opacity:0;transition:opacity .15s;flex-shrink:0}
 [data-prompt].copied .tile-feedback{opacity:1}
 
-@media (min-width:601px) and (max-width:999px){
-  .continue-btn{top:16px}
+@media(max-width:999px){
+  .live-days{gap:9px;font-size:11px}
+  .sync-day{flex-direction:column;gap:2px}
 }
 
 
@@ -292,11 +296,11 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .samples pre{margin:0;font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--code-bg);padding:10px}
 @media(max-width:600px){
   .source-row summary{gap:7px;padding:6px 9px;min-height:62px}
-  .source-row:has(.continue-btn) .status{flex:0 0 114px;padding-top:30px;justify-content:end;text-align:right}
-  .source-row:has(.continue-btn) summary:not(:has(.status)){padding-right:130px}
+  .live-days{gap:7px}
+  .live-days>span:first-child{position:absolute;clip-path:inset(50%)}
   .src-title{gap:2px 6px}
   .src-title .platform-tag{font-size:11px;padding:1px 5px}
-  .continue-btn{top:5px;right:9px;font-size:12px;padding:4px 8px}
+  .continue-btn{font-size:12px;padding:4px 8px}
   .rail{padding:12px 10px}
   .tab-left{gap:5px}
   .metric-v{font-size:21px}

@@ -27,6 +27,7 @@ from beaverlife.core.extension import (
 from beaverlife.core.kernel import Kernel, resolve_home
 from beaverlife.core.models import ValidationError
 from beaverlife.extensions import register_builtin_extensions
+from beaverlife.live import attach_live_days
 
 REPO_URL = "https://github.com/daya0576/beaverlife"
 _WELCOME_SOURCE_RE = re.compile(r"^/welcome/([a-z0-9][a-z0-9_-]*)\.md$")
@@ -406,6 +407,8 @@ def create_ui_server(
                     return
                 snap = build_snapshot(home, config_path=config_path, read_only=True)
                 if path == "/api/sources":
+                    if snap["initialized"]:
+                        attach_live_days(Path(snap["home"]), snap["pipelines"], date.today())
                     for pipeline in snap["pipelines"]:
                         pipeline.pop("data", None)
                         pipeline.pop("l0_refs", None)
