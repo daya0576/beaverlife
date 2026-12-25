@@ -84,7 +84,6 @@ function renderPipelineStatus(pipe) {
 
 function renderPipelineCard(pipe, expanded) {
   const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
-  const flow = Array.isArray(pipe.pipeline) ? pipe.pipeline : [];
   const st = renderPipelineStatus(pipe);
   const stepsHtml = steps.map((step, i) => {
     const rawStatus = String(step.status || "pending");
@@ -99,13 +98,7 @@ function renderPipelineCard(pipe, expanded) {
       "</span>" + sep
     );
   }).join("");
-  const flowLabel = flow.map(p => p.name).filter(Boolean).join(" → ");
-  let stateHtml = "state: " + esc(pipe.state || "idle");
-  if (pipe.l0_count > 0) {
-    stateHtml += " · " + countHtml(pipe.l0_count) + " L0 (" + fmtBytes(pipe.l0_bytes) + ")";
-  }
   const id = esc(pipe.pipeline_id);
-  const hint = String(pipe.hint || "").trim();
   return `
     <div class="source-row">
       <details data-pipeline="${id}" ${expanded ? "open" : ""}>
@@ -117,16 +110,7 @@ function renderPipelineCard(pipe, expanded) {
           </span>
           <span class="status ${st.cls}">${st.html}</span>
         </summary>
-        <div class="src-body">
-          ${hint ? `<p class="src-desc">${esc(hint)}</p>` : ""}
-          <div class="sm-box">
-            ${stepsHtml ? `<div class="sm-steps">${stepsHtml}</div>` : ""}
-            <div class="sm-foot">
-              <span class="sm-flow">${esc(flowLabel)}</span>
-              <span class="sm-state">${stateHtml}</span>
-            </div>
-          </div>
-        </div>
+        <div class="sm-steps">${stepsHtml}</div>
       </details>
       <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${id}">
         <span>Copy to continue</span><span class="tile-feedback">Copied</span>
