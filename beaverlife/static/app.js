@@ -98,21 +98,18 @@ function renderPipelineCard(pipe, expanded) {
       "</span>" + sep
     );
   }).join("");
-  const id = esc(pipe.pipeline_id);
+  const title = esc(pipe.title || pipe.source);
   return `
     <div class="source-row">
-      <details data-pipeline="${id}" ${expanded ? "open" : ""}>
+      <details data-pipeline="${esc(pipe.pipeline_id)}" ${expanded ? "open" : ""}>
         <summary>
           ${renderSourceIcon(pipe)}
-          <span class="src-meta">
-            <strong>${esc(pipe.title || pipe.source)}</strong>
-            <code>${id}</code>
-          </span>
+          <strong class="src-meta">${title}</strong>
           <span class="status ${st.cls}">${st.html}</span>
         </summary>
         <div class="sm-steps">${stepsHtml}</div>
       </details>
-      <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${id}">
+      <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
         <span>Copy to continue</span><span class="tile-feedback">Copied</span>
       </button>
     </div>`;
