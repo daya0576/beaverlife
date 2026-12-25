@@ -98,7 +98,8 @@ export function activityCalendar(samples, renderStats) {
       }
       const level = !count ? 0 : uniform ? 3 : 1 + breaks.filter(b => count > b).length;
       const label = `${key}: ${count.toLocaleString("en-US")} ${count === 1 ? "record" : "records"}`;
-      const highlight = partial && key >= from && key <= to ? " in-range" : "";
+      const highlight = key === from && key === to ? " in-range single-day"
+        : partial && key >= from && key <= to ? " in-range" : "";
       html += `<button type="button" class="day${highlight}" data-date="${key}" aria-pressed="${key === selectedDay}" data-level="${level}" style="grid-area:${row}/${col}" tabindex="${key === cursor ? 0 : -1}" title="${label}" aria-label="${label}"></button>`;
     });
     grid.innerHTML = html;
