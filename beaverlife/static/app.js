@@ -158,10 +158,7 @@ function platformFor(pipe) {
 function connectionRows(pipe) {
   const current = platformFor(pipe);
   const options = SOURCE_PLATFORMS[pipe.source];
-  if (!current || options.length < 2 || !pipe.archives) {
-    const processed = Object.values(pipe.archives || {}).reduce((n, a) => n + a.processed, 0);
-    return [{ ...pipe, processed }];
-  }
+  if (!current || options.length < 2 || !pipe.archives) return [pipe];
 
   const groups = new Map();
   for (const [kind, stats] of Object.entries(pipe.archives)) {
@@ -169,20 +166,19 @@ function connectionRows(pipe) {
     const option = options.find(item => item.platform === platform)
       || options.find(item => item.steps.includes("await_import"));
     if (!option) continue;
-    const group = groups.get(option) || { count: 0, bytes: 0, processed: 0 };
-    group.processed += stats.processed;
+    const group = groups.get(option) || { count: 0, bytes: 0 };
     group.count += stats.count;
     group.bytes += stats.bytes;
     groups.set(option, group);
   }
-  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0, processed: 0 });
+  if (!groups.has(current)) groups.set(current, { count: 0, bytes: 0 });
 
   return Array.from(groups, ([option, stats]) => {
     const past = option !== current;
     const steps = pipe.steps.filter(step => option.steps.includes(step.id));
     return {
       ...pipe, option, past,
-      l0_count: stats.count, l0_bytes: stats.bytes, processed: stats.processed,
+      l0_count: stats.count, l0_bytes: stats.bytes,
       steps: past ? steps.map(step => ({ ...step, status: "done" })) : steps,
       category: past ? "idle" : pipe.category,
       state: past ? (option.platform === "macOS" ? "live_done" : "done") : pipe.state
@@ -190,35 +186,14 @@ function connectionRows(pipe) {
   });
 }
 
-function importSteps(pipe) {
-  const steps = [...(pipe.steps || [])];
-  const stages = pipe.pipeline || [];
-  if (!stages.some(stage => stage.output === "L1")) return steps;
-
-  // Source steps end at capture. Normalization commits separately, even on retry.
-  const failure = pipe.category === "failed" && !pipe.past
-    ? stages.find(stage => stage.name === pipe.error_stage)?.output : null;
-  const downstreamFailure = failure === "L1" || failure?.startsWith("View:");
-  const last = steps.at(-1);
-  const capture = ["await_import", "capture"].includes(last?.id) ? steps.pop() : null;
-  if (downstreamFailure && !capture && last?.status === "failed") {
-    steps[steps.length - 1] = { ...last, status: "done" };
-  }
-  const saved = pipe.l0_count > 0;
-  const archived = saved && (pipe.category === "idle" || downstreamFailure || last?.status === "done");
-  const l0 = archived ? "done" : capture?.status || "pending";
-  const l1 = failure === "L1" ? "failed" : l0 !== "done" ? "pending"
-    : pipe.processed === pipe.l0_count ? "done" : "waiting";
-  steps.push({ label: "Save archive (L0)", status: l0 }, { label: "Build records (L1)", status: l1 });
-  if (failure?.startsWith("View:")) steps.push({ label: "Update view", status: "failed" });
-  return steps;
-}
-
-function renderPipelineStatus(pipe, steps) {
-  if (pipe.category === "failed") return '<span class="status err">Failed</span>';
-  if (pipe.category !== "idle") return "";
-  if (steps.at(-1)?.status === "waiting") return '<span class="status">Awaiting processing</span>';
-  return `<span class="status ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+function renderPipelineStatus(pipe) {
+  const option = pipe.option || platformFor(pipe);
+  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
+  let status = "";
+  if (pipe.category === "failed") status = '<span class="err">Failed</span>';
+  else if (pipe.category === "idle") status = `<span class="ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+  else if (!tag) status = esc(currentStep(pipe)?.label || "In progress");
+  return `<span class="status">${status}${tag}</span>`;
 }
 
 const WECHAT_NEXT_STEPS = {
@@ -251,12 +226,10 @@ function renderImportDetails(pipe, steps) {
 }
 
 function renderPipelineCard(pipe, source, expanded) {
-  const steps = importSteps(pipe);
-  const option = pipe.option || platformFor(pipe);
-  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
+  const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
   const summary = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
   const key = pipe.pipeline_id + ":" + (pipe.option?.platform || "");
-  const open = expanded.get(key);
+  const open = expanded.get(key) ?? pipe.category !== "idle";
   const title = esc(pipe.title || pipe.source);
   return `
     <div class="source-row">
@@ -264,10 +237,10 @@ function renderPipelineCard(pipe, source, expanded) {
         <summary>
           ${renderSourceIcon(pipe)}
           <span class="src-meta">
-            <span class="src-title"><strong>${title}</strong>${tag}</span>
+            <strong>${title}</strong>
             ${summary ? `<span class="src-stats">${summary}</span>` : ""}
           </span>
-          ${renderPipelineStatus(pipe, steps)}
+          ${renderPipelineStatus(pipe)}
         </summary>
         ${renderImportDetails(pipe, steps)}
       </details>
@@ -351,6 +324,8 @@ function render(snap) {
   document.getElementById("nav-src-count").innerHTML = countHtml(rows.length);
   connected.innerHTML = rows.map(p => renderPipelineCard(p, sources.get(p.source), expanded)).join("");
 
+  const picker = document.getElementById("add-source");
+  if (!snapshot) picker.open = !pipelines.length;
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
   flow.update(list, byType);
 }
