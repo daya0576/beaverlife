@@ -6,9 +6,8 @@
 <meta name="color-scheme" content="light dark">
 <title>Life Tracker</title>
 <link rel="preload" as="fetch" href="/api/sources" crossorigin>
-<link rel="preload" as="fetch" href="/api/statistics" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
-<link rel="modulepreload" href="/static/heatmap.js">
+<link rel="modulepreload" href="/static/timeline.js">
 <link rel="modulepreload" href="/static/flow.js">
 <link rel="modulepreload" href="/static/samples.js">
 <link rel="modulepreload" href="/static/format.js">
@@ -31,10 +30,10 @@
           <span>Home</span>
         </span>
       </button>
-      <button class="tab-btn" type="button" data-tab="statistics">
+      <button class="tab-btn" type="button" data-tab="timeline">
         <span class="tab-left">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V4m5 12V8"/></svg>
-          <span>Statistics</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v4m0 4v5m0 4v1M11 7h10m-10 11h7"/><circle cx="6" cy="9" r="2"/><circle cx="6" cy="18" r="2"/></svg>
+          <span>Timeline</span>
         </span>
       </button>
       <button class="tab-btn" type="button" data-tab="connections">
@@ -71,61 +70,32 @@
 
     </section>
 
-    <section id="tab-statistics" aria-busy="true">
-      <header class="page-head statistics-head">
-        <div class="stats-heading">
-          <h1>Statistics</h1>
-          <p id="stats-dates" class="page-sub"></p>
-          <div id="stats-custom" hidden>
-            <input type="date" id="stats-from" aria-label="Start date" min="0001-01-01" max="9999-12-31" required>
-            <span>to</span>
-            <input type="date" id="stats-to" aria-label="End date" min="0001-01-01" max="9999-12-31" required>
-          </div>
+    <section id="tab-timeline">
+      <header class="page-head timeline-head">
+        <div>
+          <h1>Timeline</h1>
+          <p class="page-sub">On this day, across the years</p>
         </div>
-        <div class="stats-filters" role="group" aria-label="Statistics filters">
-          <span class="filter-select">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18"/></svg>
-            <select id="stats-period" aria-label="Date range">
-              <option value="today">Today</option>
-              <option value="yesterday">Yesterday</option>
-              <option value="week">Last 7 days</option>
-              <option value="month">Last 30 days</option>
-              <option value="mtd">This month</option>
-              <option value="ytd">This year</option>
-              <option value="all">All time</option>
-              <option value="custom">Custom range</option>
-            </select>
-          </span>
-          <span class="filter-select">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
-            <select id="activity-source" aria-label="Source"><option value="">All sources</option></select>
-          </span>
+        <div class="timeline-controls" role="group" aria-label="Select one day">
+          <button id="timeline-prev" aria-label="Previous day">‹</button>
+          <select id="timeline-month" aria-label="Month"></select>
+          <select id="timeline-day" aria-label="Day"></select>
+          <button id="timeline-next" aria-label="Next day">›</button>
+          <button id="timeline-today">Today</button>
         </div>
       </header>
-      <div id="activity-error" class="notice" role="status" hidden></div>
-      <div class="metric-grid" id="stats-grid" aria-live="polite"></div>
-      <p class="stats-note" id="stats-note"></p>
-      <section class="panel activity" aria-labelledby="activity-title">
-        <div class="activity-head">
-          <h2 id="activity-title">Activity</h2>
-          <div class="activity-filters">
-            <div class="activity-types" role="group" aria-label="Record type">
-              <button type="button">All</button>
-              <button type="button">Message</button>
-              <button type="button">Document</button>
-              <button type="button">Media</button>
-            </div>
-            <span class="filter-select">
-              <select id="activity-year" aria-label="Activity year"></select>
-            </span>
-          </div>
+      <div class="timeline-bar">
+        <p class="page-sub" id="timeline-count" aria-live="polite"></p>
+        <div class="timeline-controls">
+          <select id="timeline-source" aria-label="Source"><option value="">All sources</option></select>
+          <select id="timeline-type" aria-label="Record type">
+            <option value="">All types</option>
+            <option>Message</option><option>Document</option><option>Media</option>
+          </select>
         </div>
-        <div class="activity-scroll"><div id="calendar" class="calendar"></div></div>
-        <div class="activity-foot">
-          <span id="activity-summary"></span>
-          <span class="activity-key" aria-hidden="true">Less <i></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i><i data-level="5"></i> More</span>
-        </div>
-      </section>
+      </div>
+      <p id="activity-error" class="notice error" role="status" hidden></p>
+      <div id="timeline-years" aria-busy="true">Loading timeline…</div>
     </section>
 
     <section id="samples" class="panel" aria-labelledby="sample-title" hidden>

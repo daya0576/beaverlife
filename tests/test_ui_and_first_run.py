@@ -49,7 +49,7 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertEqual(welcome["origin"], "uninitialized")
             self.assertFalse((fake_home / ".beaverlife").exists())
             sources = {s["source"]: s for s in welcome["sources"]}
-            self.assertEqual(set(sources), {"wechat", "imessage", "apple-mail", "rss"})
+            self.assertEqual(set(sources), {"wechat", "imessage", "apple-mail", "rss", "immich"})
             self.assertEqual(sources["wechat"]["title"], "WeChat")
             self.assertEqual(welcome["pipelines"], [])
             self.assertEqual(len(sources["wechat"]["steps"]), 5)
@@ -77,9 +77,10 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn('id="tab-flow"', html)
                 self.assertNotIn("WeChat", html)
                 self.assertIn('type="module" src="/static/app.js"', html)
-                self.assertIn('data-tab="statistics"', html)
-                self.assertIn('id="calendar"', html.split('id="tab-statistics"')[1])
-                for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "flow.js", "style.css"):
+                self.assertIn('data-tab="timeline"', html)
+                self.assertIn('id="timeline-month"', html)
+                self.assertNotIn('id="stats-period"', html)
+                for asset in ("app.js", "format.js", "timeline.js", "samples.js", "flow.js", "style.css"):
                     with urlopen(f"{base}/static/{asset}") as resp:
                         self.assertTrue(resp.read())
                         self.assertEqual(resp.headers.get_content_type(),
@@ -99,7 +100,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertEqual(api_first["app_name"], "Life Tracker")
                 self.assertIn("github.com/daya0576/beaverlife", api_first["repo_url"])
                 self.assertEqual(api_first["totals"]["l0_bytes"], 0)
-                self.assertEqual({s["group"] for s in api_first["sources"]}, {"Message", "Document"})
+                self.assertEqual({s["group"] for s in api_first["sources"]}, {"Message", "Document", "Media"})
                 self.assertEqual(api_first["pipelines"], [])
                 self.assertTrue(all(not s["archives"] for s in api_first["sources"]))
                 self.assertFalse((fake_home / ".beaverlife").exists())

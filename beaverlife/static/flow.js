@@ -5,7 +5,7 @@ const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" 
 
 function archivePlatform(source, kind) {
   if (source === "apple-mail" || source === "imessage") return "macOS";
-  if (source === "rss") return "Web";
+  if (source === "rss" || source === "immich") return "Web";
   if (source !== "wechat") return "";
   if (kind === "json_sync") return "macOS";
   if (kind === "ios_backup" || kind === "ios_manifest_zip" || kind === "json_export") return "iOS";

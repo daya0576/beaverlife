@@ -1,5 +1,5 @@
 import { esc, countHtml, fmtBytes } from "./format.js";
-import { activityCalendar } from "./heatmap.js";
+import { timeline } from "./timeline.js";
 import { samplePanel } from "./samples.js";
 import { dataFlow } from "./flow.js";
 
@@ -29,17 +29,14 @@ function renderSourceIcon(src) {
 }
 
 function tabFromHash() {
-  if (location.hash === "#statistics") return "statistics";
+  if (["#statistics", "#timeline"].includes(location.hash)) return "timeline";
   if (location.hash === "#flow") return "flow";
   return ["#connections", "#sources", "#pipelines"].includes(location.hash) ? "connections" : "home";
 }
 
 function setTab(next) {
   const changed = document.documentElement.dataset.tab !== next;
-  if (changed) {
-    samples.close();
-    calendar.clearDay();
-  }
+  if (changed) samples.close();
   document.documentElement.dataset.tab = next;
   for (const button of document.querySelectorAll(".tab-btn")) {
     const active = button.dataset.tab === next;
@@ -47,7 +44,7 @@ function setTab(next) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (changed && next === "statistics") calendar.enter();
+  if (changed && next === "timeline") refreshTimeline();
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
     history.replaceState(null, "", targetHash);
@@ -76,6 +73,7 @@ document.getElementById("app-main").addEventListener("click", e => {
 const SOURCE_PLATFORMS = {
   "apple-mail": [{ platform: "macOS" }],
   imessage: [{ platform: "macOS" }],
+  immich: [{ platform: "Web" }],
   rss: [{ platform: "Web" }],
   wechat: [
     {
@@ -99,6 +97,9 @@ function buildPrompt(src, option) {
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
+  }
+  if (src.source === "immich") {
+    return `Read ${url} and help me connect Immich. Check existing connections and confirm the library scope first. Guide me through local credential setup without asking for secrets in chat. Import timeline metadata only.`;
   }
   if (src.source === "rss") {
     return `Read ${url} and help me add RSS or Atom feeds. Ask for the public feed URLs if missing. Check existing RSS connections first. Start one new pipeline per new URL with -p url=... and import each by its pipeline ID.`;
@@ -397,21 +398,12 @@ function render(snap) {
 const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const samples = samplePanel();
-const statsGrid = document.getElementById("stats-grid");
-function renderStats(totals) {
-  statsGrid.innerHTML = PRIMITIVES.map(type => `
-    <div class="metric">
-      <div class="metric-k prim-label">${PRIMITIVE_ICONS[type]}${type}</div>
-      <div class="metric-v">${totals ? countHtml(totals[type]) : "—"}</div>
-    </div>`).join("");
-}
-renderStats();
-const calendar = activityCalendar(samples, renderStats);
+const historyView = timeline(getJson, PRIMITIVE_ICONS);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
 const activityError = document.getElementById("activity-error");
 let snapshot;
-let counts;
+let catalog;
 let home;
 const loading = setTimeout(() => {
   notice.textContent = "Loading Life Tracker…";
@@ -421,10 +413,8 @@ const loading = setTimeout(() => {
 document.getElementById("type-table").addEventListener("click", event => {
   const button = event.target.closest("[data-type]");
   if (!button) return;
-  calendar.clearDay();
   samples.show({ type: button.dataset.type });
 });
-document.getElementById("close-samples").addEventListener("click", calendar.clearDay);
 
 async function getJson(path) {
   // The server sends no-store. Default fetch options reuse the initial preloads.
@@ -433,38 +423,39 @@ async function getJson(path) {
   return response.json();
 }
 
+async function refreshTimeline() {
+  if (!catalog || document.documentElement.dataset.tab !== "timeline") return;
+  const current = catalog;
+  try {
+    const statistics = await getJson("/api/statistics");
+    if (current !== catalog) return;
+    historyView.update(statistics, current.sources);
+    activityError.hidden = true;
+  } catch {
+    activityError.hidden = false;
+    activityError.textContent = "Timeline unavailable. Retrying…";
+  }
+}
+
 async function poll() {
-  const activity = getJson("/api/statistics").catch(() => null);
   try {
     const next = await getJson("/api/sources");
     const key = JSON.stringify(next);
     if (key !== snapshot) {
       if (home !== next.home) {
         samples.close();
-        calendar.clearDay();
-        counts = undefined;
+        historyView.reset();
         home = next.home;
       }
       render(next);
+      catalog = next;
       snapshot = key;
     }
     clearTimeout(loading);
     notice.hidden = true;
     layout.hidden = false;
 
-    const statistics = await activity;
-    if (statistics === null) {
-      activityError.hidden = false;
-      activityError.textContent = counts ? "Showing the last statistics. Retrying…" : "Statistics unavailable. Retrying…";
-    } else {
-      activityError.hidden = true;
-      document.getElementById("tab-statistics").setAttribute("aria-busy", "false");
-      const signature = JSON.stringify([statistics, next.sources.map(s => [s.source, s.title])]);
-      if (signature !== counts) {
-        calendar.update(statistics, next.sources);
-        counts = signature;
-      }
-    }
+    await refreshTimeline();
   } catch {
     clearTimeout(loading);
     notice.hidden = false;

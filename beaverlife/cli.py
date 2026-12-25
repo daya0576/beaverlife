@@ -239,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             display_host = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else str(bound_host)
             if not str(bound_host).startswith("127.") and bound_host != "::1":
                 sys.stderr.write(
-                    "Warning: no authentication. Anyone who can reach this port can read personal L1 samples.\n"
+                    "Warning: no authentication. Anyone who can reach this port can read personal samples, timeline entries and thumbnails.\n"
                 )
             url = f"http://{display_host}:{bound_port}"
             sys.stdout.write(f"beaverlife ui listening on {url}\n")

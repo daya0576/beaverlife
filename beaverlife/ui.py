@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date
 import hashlib
 from http import HTTPStatus
@@ -16,16 +17,17 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from beaverlife import __version__
-from beaverlife.core.activity import ActivityCache, Statistics, sample_l1
+from beaverlife.core.activity import ActivityCache, Statistics, sample_l1, timeline_l1
 from beaverlife.core.extension import (
     BaseExtension,
+    IngestionError,
     SourceExtension,
     TransformExtension,
     ViewExtension,
     project_source_steps,
 )
 from beaverlife.core.kernel import Kernel, resolve_home
-from beaverlife.core.models import ValidationError
+from beaverlife.core.models import Media, ValidationError
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.live import attach_live_days
 
@@ -37,7 +39,7 @@ _ASSETS = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/static/style.css": ("style.css", "text/css"),
-    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow")},
+    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "timeline", "samples", "flow")},
 }
 
 
@@ -274,6 +276,17 @@ def render_welcome_markdown(
             ]
         )
 
+    if src_id == "immich":
+        lines.extend([
+            "Confirm the timeline library scope and UI access before importing. Metadata snapshots are permanent; "
+            "anyone who can reach the UI can browse entries and thumbnails. Use a trusted server (prefer HTTPS) and a read-only "
+            "key for asset reads and views. Downloads are required only to retrieve originals.",
+            f"Enter the server URL with `{cli_cmd} auth set immich url` and the key with "
+            f"`{cli_cmd} auth set immich api_key` locally. Never paste credentials into prompts or parameters.",
+            "Use import, then sync by pipeline ID. Both scan the visible timeline and save only metadata changes.",
+            "",
+        ])
+
     lines.extend(
         [
             "Each ingestion run is an independent persisted pipeline instance. Start a new pipeline run (or inspect existing ones) strictly through the CLI:",
@@ -299,11 +312,14 @@ def render_welcome_markdown(
             "",
             "## Step 3 — Verify & Optional Discovery Pointer",
             "",
-            f"1. Once `{src_id}` reaches `idle`, run a quick verification search and fetch one record:",
+            (f"1. Once `{src_id}` reaches `idle`, verify with search only. "
+             "Do not fetch originals with get unless explicitly requested."
+             if src_id == "immich" else
+             f"1. Once `{src_id}` reaches `idle`, run a quick verification search and fetch one record:"),
             "",
             "```bash",
             f'{cli_cmd} search "" --source {src_id} --limit 5',
-            f'{cli_cmd} get "<id>" --context 3',
+            *([] if src_id == "immich" else [f'{cli_cmd} get "<id>" --context 3']),
             "```",
             "",
             "2. Report the imported record counts to the user.",
@@ -347,7 +363,7 @@ def create_ui_server(
                 if self.headers.get("If-None-Match") == etag:
                     status = HTTPStatus.NOT_MODIFIED
             self.send_response(status)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -369,6 +385,23 @@ def create_ui_server(
         def _json(self, data: object, status: int = 200) -> None:
             self._send("application/json", json.dumps(data, ensure_ascii=False).encode(), status)
 
+        def _thumbnail(self, asset_id: str) -> None:
+            res = resolve_home(home, config_path=config_path)
+            if res.initialized and (res.home / "core.db").is_file() and asset_id.startswith("immich:"):
+                with closing(Kernel(res.home, read_only=True)) as kernel:
+                    register_builtin_extensions(kernel)
+                    item = kernel.store.get_l1(asset_id)
+                    if isinstance(item, Media) and item.source == "immich":
+                        try:
+                            raw, mime = kernel.resolve_blob(item.external_ref + "/thumbnail")
+                        except IngestionError:
+                            self._json({"error": "Thumbnail unavailable"}, HTTPStatus.BAD_GATEWAY)
+                            return
+                        if mime in {"image/jpeg", "image/png", "image/webp", "image/avif"}:
+                            self._send(mime, raw)
+                            return
+            self._json({"error": "NotFound"}, HTTPStatus.NOT_FOUND)
+
         def do_GET(self) -> None:  # noqa: N802
             try:
                 parsed = urlparse(self.path)
@@ -382,7 +415,13 @@ def create_ui_server(
                     self._json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                     return
 
-                if path in ("/api/activity", "/api/statistics", "/api/samples"):
+                if path == "/api/thumbnail":
+                    query = parse_qs(parsed.query, keep_blank_values=True)
+                    if set(query) != {"id"} or len(query["id"]) != 1:
+                        raise ValidationError("Expected one media ID")
+                    self._thumbnail(query["id"][0])
+                    return
+                if path in ("/api/activity", "/api/statistics", "/api/samples", "/api/timeline"):
                     res = resolve_home(home, config_path=config_path)
                     if path == "/api/statistics":
                         stats = activity.statistics(res.home) if res.initialized else Statistics()
@@ -392,13 +431,21 @@ def create_ui_server(
                         self._json(activity.get(res.home) if res.initialized else {})
                         return
                     query = parse_qs(parsed.query, keep_blank_values=True)
+                    options = {}
+                    select = sample_l1
+                    if path == "/api/timeline":
+                        select = timeline_l1
+                        offset = query.pop("offset", ["0"])
+                        if len(offset) != 1 or not re.fullmatch(r"[0-9]{1,18}", offset[0]):
+                            raise ValidationError("Invalid timeline offset")
+                        options["offset"] = int(offset[0])
                     if set(query) - {"day", "type", "source"} or any(len(v) != 1 for v in query.values()):
                         raise ValidationError("Invalid sample filters")
-                    self._json(sample_l1(
+                    self._json(select(
                         res.home if res.initialized else None,
                         day=query.get("day", [""])[0],
                         kind=query.get("type", [""])[0],
-                        source=query.get("source", [""])[0],
+                        source=query.get("source", [""])[0], **options,
                     ))
                     return
 

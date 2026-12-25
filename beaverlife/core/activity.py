@@ -13,8 +13,10 @@ from beaverlife.core.models import VALID_PRIMITIVE_TYPES, ValidationError
 
 # Interpret timestamps with an offset as instants. A date or naive local time
 # already refers to the server's wall clock. Both queries must agree on the day.
-_LOCAL_DAY = """CASE WHEN time GLOB '*[Zz]' OR time GLOB '*[+-]??:??'
-                     THEN date(time, 'localtime') ELSE date(time) END"""
+_HAS_OFFSET = "time GLOB '*[Zz]' OR time GLOB '*[+-]??:??'"
+_LOCAL_DAY = f"CASE WHEN {_HAS_OFFSET} THEN date(time, 'localtime') ELSE date(time) END"
+_LOCAL_TIME = f"""CASE WHEN {_HAS_OFFSET} THEN strftime('%H:%M:%f', time, 'localtime')
+                  ELSE strftime('%H:%M:%f', time) END"""
 _DATED = "type IN ('Message', 'Document', 'Media') AND time IS NOT NULL"
 DailyCounts = dict[str, dict[str, dict[str, int]]]
 
@@ -76,16 +78,27 @@ class ActivityCache:
             return stats
 
 
+def timeline_l1(home: Path | None, *, day: str, kind: str = "", source: str = "", offset: int = 0):
+    """A stable page of one local day's records, with no raw archives or full bodies."""
+    if not day or kind not in ("", "Message", "Document", "Media") or not 0 <= offset <= 2**63 - 1:
+        raise ValidationError("Invalid timeline filters")
+    return _select_l1(home, day, kind, source, offset)
+
+
 def sample_l1(
     home: Path | None, *, day: str = "", kind: str = "", source: str = ""
 ) -> list[dict[str, Any]]:
     """Select at most ten rows total. No joins to current identities or L0 reads."""
+    return _select_l1(home, day, kind, source, None)
+
+
+def _select_l1(home, day, kind, source, offset):
     if not day and not kind:
         raise ValidationError("Select a date or primitive type")
     if kind and kind not in VALID_PRIMITIVE_TYPES:
         raise ValidationError("Unknown primitive type")
     clauses: list[str] = []
-    args: list[str] = []
+    args: list[str | int] = []
     if day:
         try:
             selected = date.fromisoformat(day)
@@ -108,13 +121,22 @@ def sample_l1(
         args.append(source)
     if home is None or not (home / "core.db").is_file():
         return []
-    # Randomize row IDs only, not potentially large documents or messages.
+    # Sort IDs only, not potentially large documents or messages.
     table = "l1_primitives INDEXED BY idx_l1_time" if day else "l1_primitives"
-    sql = f"""SELECT * FROM l1_primitives WHERE rowid IN (
-        SELECT rowid FROM {table} WHERE {' AND '.join(clauses)} ORDER BY random() LIMIT 10
-    ) ORDER BY type, time, id"""
+    if offset is None:
+        order = "random() LIMIT 10"
+        sort = "type, time, id"
+    else:
+        sort = f"{_LOCAL_TIME}, id"
+        order = f"{sort} LIMIT 10 OFFSET ?"
+        args.append(offset)
+    sql = f"""SELECT *, {_LOCAL_TIME} AS local_time FROM l1_primitives WHERE rowid IN (
+        SELECT rowid FROM {table} WHERE {' AND '.join(clauses)} ORDER BY {order}
+    ) ORDER BY {sort}"""
     with closing(sqlite3.connect((home / "core.db").as_uri() + "?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
+        if offset is not None:
+            return [_preview(row) for row in conn.execute(sql, args)]
         return [
             {
                 **json.loads(row["payload_json"]),
@@ -124,3 +146,19 @@ def sample_l1(
             }
             for row in conn.execute(sql, args)
         ]
+
+
+def _preview(row):
+    payload = json.loads(row["payload_json"])
+    kind = row["type"]
+    if kind == "Message":
+        title, text = payload["sender"], payload["body"]
+    elif kind == "Media":
+        title, text = payload["caption"], payload["place"] or ""
+    else:
+        title, text = payload["title"], payload["text"]
+    return {
+        "id": row["id"], "source": row["source"], "type": kind,
+        "time": row["local_time"][:5] if len(row["time"]) > 10 else "",
+        "title": title[:160], "text": text[:500],
+    }
