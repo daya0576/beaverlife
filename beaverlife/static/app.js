@@ -93,22 +93,39 @@ function renderPipelineStatus(pipe, steps) {
     </span>`;
 }
 
+const WECHAT_NEXT_STEPS = {
+  await_iphone_backup: "Choose an iPhone backup or an existing WeChat archive.",
+  await_zip_export: "Export your WeChat history from the iPhone backup.",
+  await_import: "Import the exported archive to make your messages searchable.",
+  await_desktop_login: "Sign in to WeChat on your Mac to set up live sync.",
+  await_db_key: "Verify the database key locally to sync new messages from WeChat for Mac.",
+  await_sync: "Sync new messages from WeChat for Mac.",
+  done: "You can now set up live sync for new messages from WeChat for Mac."
+};
+
+function renderImportDetails(pipe, steps) {
+  const next = pipe.source === "wechat" && ["waiting", "idle"].includes(pipe.category)
+    ? WECHAT_NEXT_STEPS[pipe.state] : "";
+  const items = steps.map((step, i) => {
+    const status = step.status || "pending";
+    const current = status === "waiting" || status === "running" || status === "failed";
+    const badge = status === "done" ? "✓" : status === "failed" ? "!" : i + 1;
+    return `
+      <li class="sm-step ${esc(status)}"${current ? ' aria-current="step"' : ""}>
+        <span class="sm-dot" aria-hidden="true">${badge}</span>
+        <span>${esc(step.label || `Step ${i + 1}`)}</span>
+      </li>`;
+  }).join("");
+  return `
+    <div class="import-details">
+      <ol class="sm-steps" aria-label="Import progress">${items}</ol>
+      ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}
+    </div>`;
+}
+
 function renderPipelineCard(pipe, source, expanded) {
   const steps = Array.isArray(pipe.steps) ? pipe.steps : [];
   const summary = importSummary(pipe, source);
-  const stepsHtml = steps.map((step, i) => {
-    const rawStatus = String(step.status || "pending");
-    const badge = rawStatus === "done"
-      ? "&#10003;"
-      : (rawStatus === "failed" ? "!" : String(i + 1));
-    const sep = i < steps.length - 1 ? '<span class="sm-arrow" aria-hidden="true">&rarr;</span>' : "";
-    return (
-      '<span class="sm-step ' + esc(rawStatus) + '">' +
-        '<span class="sm-dot">' + badge + "</span>" +
-        "<span>" + esc(step.label || step.id) + "</span>" +
-      "</span>" + sep
-    );
-  }).join("");
   const title = esc(pipe.title || pipe.source);
   return `
     <div class="source-row">
@@ -121,7 +138,7 @@ function renderPipelineCard(pipe, source, expanded) {
           </span>
           ${renderPipelineStatus(pipe, steps)}
         </summary>
-        <div class="sm-steps">${stepsHtml}</div>
+        ${renderImportDetails(pipe, steps)}
       </details>
       <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}" aria-label="Copy prompt to continue ${title}">
         <span>Copy to continue</span><span class="tile-feedback">Copied</span>
