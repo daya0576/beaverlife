@@ -155,7 +155,12 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .src-icon{width:32px;height:32px;border-radius:8px;background:var(--code-bg);border:1px solid var(--border);display:grid;place-items:center;flex-shrink:0;color:var(--fg)}
 .src-icon.wechat{color:#1aad19;background:rgba(26,173,25,.08);border-color:rgba(26,173,25,.22)}
 .live-days{display:flex;color:var(--dim)}
-.sync-day{display:grid;place-items:center;width:14px;height:22px}
+.sync-day{position:relative;display:grid;place-items:center;width:14px;height:22px}
+.sync-day:is(:hover,:focus-visible)::after{
+  content:attr(aria-label);position:absolute;z-index:2;bottom:100%;right:0;
+  width:max-content;max-width:calc(100vw - 96px);padding:6px 9px;border-radius:6px;
+  background:var(--fg);color:var(--surface);font:500 12px/1.5 system-ui;text-align:left;text-wrap:balance;pointer-events:none;
+}
 .sync-day::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .sync-day.none::before{opacity:.45}
 .sync-day.success{color:var(--ok)}
@@ -306,6 +311,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .connection-body{padding:0 10px}
   .connection-body>section{padding:12px 0}
   .input-filter{flex-direction:column;align-items:start;gap:3px;padding:6px}
+  .input-filter .sync-day:is(:hover,:focus-visible)::after{left:0;right:auto}
   .input-row{gap:6px}
   .src-title{gap:2px 6px}
   .src-title .platform-tag{font-size:11px;padding:1px 5px}

@@ -165,7 +165,7 @@ function renderLiveDays(pipe) {
     const when = day.date + (day.time ? " " + day.time : "");
     const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + " new records" : "";
     const detail = esc(when + " · " + label + delta);
-    return `<span class="sync-day ${esc(day.status)}" role="img" aria-label="${detail}" title="${detail}"></span>`;
+    return `<span class="sync-day ${esc(day.status)}" role="img" tabindex="0" aria-label="${detail}"></span>`;
   }).join("");
   return `<span class="live-days">${days}</span>`;
 }
