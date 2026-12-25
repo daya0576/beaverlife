@@ -322,17 +322,15 @@ def _esc(val: Any) -> str:
     return html_escape(str("" if val is None else val), quote=True)
 
 
-def _fmt_num(val: Any) -> str:
-    return f"{int(val or 0):,}"
-
-
-def _fmt_records(count: int) -> str:
+def _count_html(value: Any) -> str:
+    count = int(value or 0)
     if count < 1_000:
         return str(count)
     # Promote rounded 1000k to 1m, matching the live update formatter.
     unit, suffix = (1_000_000, "m") if count >= 999_950 else (1_000, "k")
     tenths = (count * 10 + unit // 2) // unit
-    return f"{tenths / 10:.1f}".removesuffix(".0") + suffix
+    label = f"{tenths / 10:.1f}".removesuffix(".0") + suffix
+    return f'<span title="{count:,}">{label}</span>'
 
 
 def _fmt_bytes(num_bytes: Any) -> str:
@@ -349,11 +347,11 @@ def _fmt_bytes(num_bytes: Any) -> str:
     return f"{b:.1f} {units[idx]}" if b >= 10 else f"{b:.2f} {units[idx]}"
 
 
-def _describe_status(snap: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
+def _render_status(snap: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
     if not snap.get("initialized"):
         return ("Not initialized", "")
     cat = src.get("category")
-    prog = str(src.get("progress") or "")
+    prog = _esc(src.get("progress") or "")
     l0_cnt = int(src.get("l0_count") or 0)
     l1_cnt = int(src.get("l1_count") or 0)
     if cat == "failed":
@@ -362,7 +360,7 @@ def _describe_status(snap: dict[str, Any], src: dict[str, Any]) -> tuple[str, st
         return (f"Importing · {prog}", "active")
     if cat == "idle" and (l1_cnt > 0 or l0_cnt > 0):
         unit = "record" if l1_cnt == 1 else "records"
-        return (f"Imported · {_fmt_num(l1_cnt)} {unit}", "ok")
+        return (f"Imported · {_count_html(l1_cnt)} {unit}", "ok")
     if l0_cnt == 0 and prog.startswith("1/"):
         return ("Not imported", "")
     return (f"In progress · {prog}", "active")
@@ -396,18 +394,16 @@ def _render_pipeline_box(snap: dict[str, Any], src: dict[str, Any]) -> str:
     flow_label = " → ".join(str(p.get("name")) for p in pipe if p.get("name"))
     l0_cnt = int(src.get("l0_count") or 0)
     l0_bytes = int(src.get("l0_bytes") or 0)
-    if initialized:
-        state_label = f"state: {src.get('state') or 'idle'}"
-        if l0_cnt > 0:
-            state_label += f" · {_fmt_num(l0_cnt)} L0 ({_fmt_bytes(l0_bytes)})"
-    else:
-        state_label = f"state: {src.get('state') or 'uninitialized'}"
+    state = src.get("state") or ("idle" if initialized else "uninitialized")
+    state_html = f"state: {_esc(state)}"
+    if initialized and l0_cnt > 0:
+        state_html += f" · {_count_html(l0_cnt)} L0 ({_fmt_bytes(l0_bytes)})"
     steps_html = f'<div class="sm-steps">{"".join(step_parts)}</div>' if step_parts else ""
     return (
         f'<div class="sm-box">{steps_html}'
         '<div class="sm-foot">'
         f'<span class="sm-flow">{_esc(flow_label)}</span>'
-        f'<span class="sm-state">{_esc(state_label)}</span>'
+        f'<span class="sm-state">{state_html}</span>'
         "</div></div>"
     )
 
@@ -452,10 +448,10 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
 
     total_l1 = max(0, int(totals.get("l1_records") or 0))
     metrics_html = (
-        f'<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">{imported_sources} / {len(sources)}</div></div>'
-        f'<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">{_fmt_num(totals.get("l0_archives"))}</div></div>'
+        f'<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">{_count_html(imported_sources)} / {_count_html(len(sources))}</div></div>'
+        f'<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">{_count_html(totals.get("l0_archives"))}</div></div>'
         f'<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">{_esc(_fmt_bytes(totals.get("l0_bytes")))}</div></div>'
-        f'<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v" title="{_fmt_num(total_l1)}">{_fmt_records(total_l1)}</div></div>'
+        f'<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">{_count_html(total_l1)}</div></div>'
     )
 
     type_rows: list[str] = []
@@ -467,7 +463,7 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
             "<tr>"
             f'<td class="type-name"><span class="prim-label">{icon_svg}<span>{_esc(prim)}</span></span></td>'
             f'<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:{pct}%"></div></div></td>'
-            f'<td class="type-num">{_fmt_num(val)}</td>'
+            f'<td class="type-num">{_count_html(val)}</td>'
             "</tr>"
         )
 
@@ -477,16 +473,16 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
         group_items = [s for s in sources if (s.get("group") or "Message") == prim]
         prim_records = int(by_type.get(prim) or 0)
         src_word = "source" if len(group_items) == 1 else "sources"
-        count_label = f"{len(group_items)} {src_word}"
+        count_html = f"{_count_html(len(group_items))} {src_word}"
         if initialized and prim_records > 0:
-            count_label += f" · {_fmt_num(prim_records)} records"
+            count_html += f" · {_count_html(prim_records)} records"
 
         if group_items:
             cards: list[str] = []
             for src in group_items:
                 idx = prompt_idx
                 prompt_idx += 1
-                st_text, st_cls = _describe_status(snapshot, src)
+                st_html, st_cls = _render_status(snapshot, src)
                 prompt = _build_prompt(snapshot, src, origin)
                 desc_html = f'<p class="src-desc">{_esc(src["description"])}</p>' if src.get("description") else ""
                 cards.append(
@@ -502,7 +498,7 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
                     f"{desc_html}"
                     "</div>"
                     "</div>"
-                    f'<span class="status {st_cls}">{_esc(st_text)}</span>'
+                    f'<span class="status {st_cls}">{st_html}</span>'
                     "</div>"
                     f"{_render_pipeline_box(snapshot, src)}"
                     '<div class="prompt-row">'
@@ -519,7 +515,7 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
             '<div class="src-group">'
             '<div class="group-head">'
             f'<span class="group-title">{_PRIMITIVE_ICONS.get(prim, "")}<span>{_esc(prim)}</span></span>'
-            f'<span class="group-count">{_esc(count_label)}</span>'
+            f'<span class="group-count">{count_html}</span>'
             "</div>"
             f"{body_html}"
             "</div>"
@@ -527,7 +523,7 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
 
     return {
         "ver_label": f"v{_esc(snapshot.get('version') or __version__)}",
-        "nav_src_count": str(len(sources)),
+        "nav_src_count": _count_html(len(sources)),
         "home_sub": "Personal context store overview."
         if initialized
         else "First run — storage has not been initialized yet.",
@@ -782,14 +778,12 @@ function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function fmtNum(n) {
-  return Number(n || 0).toLocaleString("en-US");
-}
-
-function fmtRecords(count) {
+function countHtml(value) {
+  const count = Number(value || 0);
   if (count < 1000) return String(count);
   const [unit, suffix] = count >= 999950 ? [1000000, "m"] : [1000, "k"];
-  return Math.round(count * 10 / unit) / 10 + suffix;
+  const label = Math.round(count * 10 / unit) / 10 + suffix;
+  return '<span title="' + count.toLocaleString("en-US") + '">' + label + "</span>";
 }
 
 function fmtBytes(bytes) {
@@ -867,38 +861,39 @@ function renderPipelineBox(snap, src) {
   }).join("");
 
   const flowLabel = pipe.map(p => p.name).filter(Boolean).join(" → ");
-  const stateLabel = snap.initialized
-    ? "state: " + (src.state || "idle") + (src.l0_count > 0 ? " · " + fmtNum(src.l0_count) + " L0 (" + fmtBytes(src.l0_bytes) + ")" : "")
-    : "state: " + (src.state || "uninitialized");
+  let stateHtml = "state: " + esc(src.state || (snap.initialized ? "idle" : "uninitialized"));
+  if (snap.initialized && src.l0_count > 0) {
+    stateHtml += " · " + countHtml(src.l0_count) + " L0 (" + fmtBytes(src.l0_bytes) + ")";
+  }
 
   return (
     '<div class="sm-box">' +
       (stepsHtml ? '<div class="sm-steps">' + stepsHtml + "</div>" : "") +
       '<div class="sm-foot">' +
         '<span class="sm-flow">' + esc(flowLabel) + "</span>" +
-        '<span class="sm-state">' + esc(stateLabel) + "</span>" +
+        '<span class="sm-state">' + stateHtml + "</span>" +
       "</div>" +
     "</div>"
   );
 }
 
-function describeStatus(snap, src) {
+function renderStatus(snap, src) {
   if (!snap.initialized) {
-    return { text: "Not initialized", cls: "" };
+    return { html: "Not initialized", cls: "" };
   }
   if (src.category === "failed") {
-    return { text: "Failed", cls: "err" };
+    return { html: "Failed", cls: "err" };
   }
   if (src.category === "running") {
-    return { text: "Importing · " + src.progress, cls: "active" };
+    return { html: "Importing · " + esc(src.progress), cls: "active" };
   }
   if (src.category === "idle" && (src.l1_count > 0 || src.l0_count > 0)) {
-    return { text: "Imported · " + fmtNum(src.l1_count) + (src.l1_count === 1 ? " record" : " records"), cls: "ok" };
+    return { html: "Imported · " + countHtml(src.l1_count) + (src.l1_count === 1 ? " record" : " records"), cls: "ok" };
   }
   if (src.l0_count === 0 && /^1\\//.test(String(src.progress || ""))) {
-    return { text: "Not imported", cls: "" };
+    return { html: "Not imported", cls: "" };
   }
-  return { text: "In progress · " + src.progress, cls: "active" };
+  return { html: "In progress · " + esc(src.progress), cls: "active" };
 }
 
 function copyText(text) {
@@ -928,7 +923,7 @@ function render(snap) {
     : 0;
 
   document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
-  document.getElementById("nav-src-count").textContent = String(list.length);
+  document.getElementById("nav-src-count").innerHTML = countHtml(list.length);
   document.getElementById("home-sub").textContent = snap.initialized
     ? "Personal context store overview."
     : "First run — storage has not been initialized yet.";
@@ -949,10 +944,10 @@ function render(snap) {
 
   const totalL1 = Math.max(0, Number(totals.l1_records || 0));
   document.getElementById("metrics-grid").innerHTML =
-    '<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">' + importedSources + " / " + list.length + "</div></div>" +
-    '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + fmtNum(totals.l0_archives) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">' + countHtml(importedSources) + " / " + countHtml(list.length) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + countHtml(totals.l0_archives) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
-    '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v" title="' + fmtNum(totalL1) + '">' + fmtRecords(totalL1) + "</div></div>";
+    '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + countHtml(totalL1) + "</div></div>";
 
   document.getElementById("type-table").innerHTML = PRIMITIVES.map(t => {
     const val = Number(byType[t] || 0);
@@ -961,7 +956,7 @@ function render(snap) {
       "<tr>" +
         '<td class="type-name"><span class="prim-label">' + (PRIMITIVE_ICONS[t] || "") + "<span>" + esc(t) + "</span></span></td>" +
         '<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></td>' +
-        '<td class="type-num">' + fmtNum(val) + "</td>" +
+        '<td class="type-num">' + countHtml(val) + "</td>" +
       "</tr>"
     );
   }).join("");
@@ -975,12 +970,12 @@ function render(snap) {
   sourcesRoot.innerHTML = PRIMITIVES.map(prim => {
     const groupItems = list.filter(s => (s.group || "Message") === prim);
     const primRecords = Number(byType[prim] || 0);
-    const countLabel = groupItems.length + (groupItems.length === 1 ? " source" : " sources") +
-      (snap.initialized && primRecords > 0 ? " · " + fmtNum(primRecords) + " records" : "");
+    const groupCountHtml = countHtml(groupItems.length) + (groupItems.length === 1 ? " source" : " sources") +
+      (snap.initialized && primRecords > 0 ? " · " + countHtml(primRecords) + " records" : "");
     const bodyHtml = groupItems.length
       ? groupItems.map(src => {
           const idx = promptIdx++;
-          const st = describeStatus(snap, src);
+          const st = renderStatus(snap, src);
           const prompt = buildPrompt(snap, src);
           return (
             '<div class="panel">' +
@@ -995,7 +990,7 @@ function render(snap) {
                     (src.description ? '<p class="src-desc">' + esc(src.description) + "</p>" : "") +
                   "</div>" +
                 "</div>" +
-                '<span class="status ' + st.cls + '">' + esc(st.text) + "</span>" +
+                '<span class="status ' + st.cls + '">' + st.html + "</span>" +
               "</div>" +
               renderPipelineBox(snap, src) +
               '<div class="prompt-row">' +
@@ -1011,7 +1006,7 @@ function render(snap) {
       '<div class="src-group">' +
         '<div class="group-head">' +
           '<span class="group-title">' + (PRIMITIVE_ICONS[prim] || "") + "<span>" + esc(prim) + "</span></span>" +
-          '<span class="group-count">' + esc(countLabel) + "</span>" +
+          '<span class="group-count">' + groupCountHtml + "</span>" +
         "</div>" +
         bodyHtml +
       "</div>"
