@@ -145,9 +145,9 @@ def default_home() -> Path:
 class Kernel:
     """Core microkernel implementing ADR-0003, ADR-0004, ADR-0005, and ADR-0006."""
 
-    def __init__(self, home: Path | str | None = None) -> None:
+    def __init__(self, home: Path | str | None = None, *, read_only: bool = False) -> None:
         self.home = Path(home).expanduser().resolve() if home is not None else default_home().resolve()
-        self.store = Store(self.home)
+        self.store = Store(self.home, read_only=read_only)
         self.credentials = CredentialStore(self.home / "credentials.json")
 
         self._extensions: dict[str, BaseExtension] = {}
@@ -502,7 +502,8 @@ class Kernel:
         if view.category != row.category or new_title != row.title:
             row.category = view.category
             row.title = new_title
-            self.store.save_pipeline(row)
+            if not self.store.read_only:
+                self.store.save_pipeline(row)
         return {
             "pipeline_id": row.pipeline_id,
             "source": row.source,

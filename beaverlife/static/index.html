@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-tab="home">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Life Tracker</title>
+<link rel="preload" as="fetch" href="/api/sources" crossorigin>
+<link rel="preload" as="fetch" href="/api/activity" crossorigin>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="modulepreload" href="/static/heatmap.js">
+<link rel="modulepreload" href="/static/samples.js">
+<link rel="modulepreload" href="/static/format.js">
+<script type="module" src="/static/app.js" blocking="render"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23fafafa'/%3E%3C/svg%3E">
+</head>
+<body>
+<noscript>Life Tracker requires JavaScript.</noscript>
+<div id="notice" class="notice" role="status" hidden></div>
+<div class="layout" hidden>
+  <aside class="rail">
+    <div class="title-lockup">
+      <span class="app-name">Life Tracker</span>
+      <span class="ver" id="ver-label"></span>
+    </div>
+    <nav class="tabs" aria-label="Navigation">
+      <button class="tab-btn" type="button" data-tab="home">
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>Home</span>
+        </span>
+      </button>
+      <button class="tab-btn" type="button" data-tab="pipelines">
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9"/><path d="M6.5 8.2 10.6 15.8"/><path d="M17.5 8.2 13.4 15.8"/></svg>
+          <span>Pipelines</span>
+        </span>
+        <span class="tab-count" id="nav-pipe-count"></span>
+      </button>
+      <button class="tab-btn" type="button" data-tab="sources">
+        <span class="tab-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
+          <span>Data Sources</span>
+        </span>
+        <span class="tab-count" id="nav-src-count"></span>
+      </button>
+    </nav>
+  </aside>
+
+  <main class="main" id="app-main">
+    <section id="tab-home">
+      <header class="page-head">
+        <h1>Home</h1>
+        <p class="page-sub" id="home-sub"></p>
+      </header>
+
+      <div class="panel" id="overview-card"></div>
+
+      <h2 class="sec-title">Statistics</h2>
+      <div class="metric-grid" id="metrics-grid"></div>
+      <section class="panel activity" aria-labelledby="activity-title" aria-busy="true">
+        <div class="activity-head">
+          <h2 id="activity-title">Activity</h2>
+          <div class="activity-filters">
+            <div class="activity-types" role="group" aria-label="Record type">
+              <button type="button">All</button>
+              <button type="button">Message</button>
+              <button type="button">Document</button>
+              <button type="button">Media</button>
+            </div>
+            <select id="activity-source" aria-label="Activity source"></select>
+            <select id="activity-year" aria-label="Activity year"></select>
+          </div>
+        </div>
+        <div id="activity-error" class="notice" role="status" hidden></div>
+        <div class="activity-scroll"><div id="calendar" class="calendar"></div></div>
+        <div class="activity-foot">
+          <span id="activity-summary"></span>
+          <span class="activity-key" aria-hidden="true">Less <i></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i><i data-level="5"></i> More</span>
+        </div>
+      </section>
+
+      <section id="samples" class="panel" aria-labelledby="sample-title" hidden>
+        <header class="sample-head">
+          <h2 id="sample-title">Samples</h2>
+          <button id="refresh-samples" type="button">Refresh samples</button>
+          <button id="close-samples" type="button" aria-label="Close samples">×</button>
+        </header>
+        <div id="sample-body" aria-live="polite"></div>
+      </section>
+
+      <div class="panel" id="breakdown">
+        <div class="breakdown-head"><h2>Records by type</h2><span>Select a count to inspect samples</span></div>
+        <table class="type-table" id="type-table" aria-label="Records by primitive type"></table>
+      </div>
+    </section>
+
+    <section id="tab-pipelines">
+      <header class="page-head">
+        <h1>Pipelines</h1>
+        <p class="page-sub" id="pipelines-sub">Progress for each ingestion run.</p>
+      </header>
+      <div id="pipelines-list"></div>
+    </section>
+
+    <section id="tab-sources">
+      <header class="page-head">
+        <h1>Data Sources</h1>
+        <p class="page-sub" id="sources-sub"></p>
+      </header>
+      <div id="sources-list"></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

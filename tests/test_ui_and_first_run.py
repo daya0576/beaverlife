@@ -70,10 +70,19 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn("Life Tracker", html)
                 self.assertIn("Pipelines", html)
                 self.assertIn("Data Sources", html)
-                self.assertIn("src-tile", html)
-                self.assertIn("data-prompt=", html)
-                self.assertIn("WeChat", html)
-                self.assertIn("/welcome/", html)
+                self.assertNotIn("WeChat", html)
+                self.assertIn('type="module" src="/static/app.js"', html)
+                self.assertIn('id="calendar"', html)
+                for asset in ("app.js", "format.js", "heatmap.js", "samples.js", "style.css"):
+                    with urlopen(f"{base}/static/{asset}") as resp:
+                        self.assertTrue(resp.read())
+                        self.assertEqual(resp.headers.get_content_type(),
+                                         "text/css" if asset.endswith(".css") else "text/javascript")
+                with urlopen(f"{base}/api/activity") as resp:
+                    self.assertEqual(json.load(resp), {})
+                with urlopen(f"{base}/api/samples?type=Entity") as resp:
+                    self.assertEqual(json.load(resp), [])
+                    self.assertEqual(resp.headers["Cache-Control"], "no-store")
 
                 with urlopen(f"{base}/api/sources") as resp:
                     api_first = json.loads(resp.read().decode("utf-8"))
@@ -123,9 +132,15 @@ class UiAndFirstRunTest(unittest.TestCase):
 
                 with urlopen(f"{base}/") as resp:
                     html_ready = resp.read().decode("utf-8")
-                self.assertIn("wechat-1", html_ready)
-                self.assertIn("Live Sync", html_ready)
-                self.assertIn("sm-box", html_ready)
+                self.assertEqual(html, html_ready)
+                self.assertNotIn("data", api_ready["pipelines"][0])
+                self.assertIn("Live Sync", [step["label"] for step in api_ready["pipelines"][0]["steps"]])
+                for route in ("api/samples", "api/samples?type=Invalid", "api/samples?day=2025-02-29",
+                              "api/samples?type=Message&limit=100", "static/../ui.py"):
+                    with self.assertRaises(HTTPError) as err:
+                        urlopen(f"{base}/{route}")
+                    self.assertEqual(err.exception.code, 404 if route.startswith("static") else 400)
+                    err.exception.close()
 
                 with urlopen(f"{base}/welcome/wechat.md") as resp:
                     md_ready = resp.read().decode("utf-8")

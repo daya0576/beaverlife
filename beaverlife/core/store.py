@@ -98,13 +98,19 @@ class PipelineRow:
 class Store:
     """Unified L0 + L1 persistence and isolated View directory allocator (ADR-0002, ADR-0006)."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, *, read_only: bool = False) -> None:
+        self.read_only = read_only
         self.home = home.expanduser().resolve()
         self.l0_blobs_dir = self.home / "l0" / "blobs"
         self.views_root = self.home / "views"
         self.cache_blobs_dir = self.home / "cache" / "blobs"
         self.staging_dir = self.home / "cache" / "staging"
         self.db_path = self.home / "core.db"
+        if read_only:
+            self._conn = sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True)
+            self._conn.row_factory = sqlite3.Row
+            self._in_tx = False
+            return
 
         self.l0_blobs_dir.mkdir(parents=True, exist_ok=True)
         self.views_root.mkdir(parents=True, exist_ok=True)
