@@ -7,11 +7,13 @@ function shiftDay(day, offset) {
   return date.toISOString().slice(0, 10);
 }
 
-export function activityCalendar(icons) {
+export function activityCalendar(icons, getJson) {
   const tab = document.getElementById("tab-statistics");
   const dateInput = document.getElementById("stats-date");
   const today = document.getElementById("stats-today");
   const metrics = document.getElementById("stats-grid");
+  const connections = document.getElementById("day-summary");
+  const dayTitle = document.getElementById("day-title");
   const history = document.getElementById("history-summary");
   const heading = document.getElementById("history-title");
   const source = document.getElementById("activity-source");
@@ -21,6 +23,7 @@ export function activityCalendar(icons) {
   const buttons = [...document.querySelectorAll(".activity-types button")];
   const types = buttons.slice(1).map(btn => btn.value);
   let stats, signature;
+  let request = 0;
   let filter = "All";
   let names = new Map();
   let data = {};
@@ -31,12 +34,15 @@ export function activityCalendar(icons) {
     tab.setAttribute("aria-busy", "true");
     source.value = "";
     filter = "All";
-    for (const node of [grid, history, metrics, summary]) node.replaceChildren();
+    request++;
+    dayTitle.textContent = "Connections";
+    for (const node of [grid, connections, history, metrics, summary]) node.replaceChildren();
     heading.textContent = "On this day";
   }
 
-  function update(next, sources) {
-    const key = JSON.stringify([next.today, next.daily, sources.map(s => [s.source, s.title])]);
+  function update(next, { sources, pipelines }) {
+    const key = JSON.stringify([next.today, next.daily, sources.map(s => [s.source, s.title]),
+      pipelines.map(p => [p.pipeline_id, p.updated_at, p.l0_count, p.state])]);
     if (signature === key) return;
     const selected = !stats || !dateInput.validity.valid || dateInput.value === stats.today ? next.today : dateInput.value;
     const previousSource = source.value;
@@ -58,7 +64,7 @@ export function activityCalendar(icons) {
     signature = key;
   }
 
-  function select(date) {
+  function select(date, reveal = false) {
     const y = date.slice(0, 4);
     if (![...year.options].some(option => option.value === y)) year.add(new Option(y, y));
     year.value = y;
@@ -96,7 +102,46 @@ export function activityCalendar(icons) {
       </div>`;
     drawCalendar();
     revealDate();
+    drawConnections(date, reveal);
     drawHistory(date, byDate, [...columns].sort());
+  }
+
+  async function drawConnections(date, reveal) {
+    const token = ++request;
+    const label = new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+    dayTitle.textContent = "Connections · " + label;
+    connections.textContent = "Loading counts…";
+    try {
+      const rows = await getJson("/api/statistics/connections?day=" + date);
+      if (token !== request) return;
+      const visible = rows.filter(row => !source.value || row.source === source.value);
+      if (!visible.length) {
+        connections.textContent = "No connections yet.";
+        return;
+      }
+      const columns = types.map(type => `<th scope="col" title="${recordNames[type]}" aria-label="${recordNames[type]}">
+        ${icons[type]}<span class="type-label">${recordNames[type]}</span></th>`);
+      const body = visible.map(row => {
+        const name = names.get(row.source) || row.source;
+        const title = row.title && row.title !== name ? name + " · " + row.title : name;
+        const platform = row.platform ? `<span class="platform-tag">${esc(row.platform)}</span>` : "";
+        const counts = types.map(type => row.counts[type] || 0);
+        return `<tr><th scope="row">${esc(title)}${platform}</th>
+          ${counts.map(n => `<td>${countHtml(n)}</td>`).join("")}
+          <td>${countHtml(counts.reduce((a, b) => a + b, 0))}</td></tr>`;
+      });
+      connections.innerHTML = `<table aria-labelledby="day-title"><thead><tr>
+        <th scope="col">Connection</th>${columns.join("")}<th scope="col">Total</th>
+        </tr></thead><tbody>${body.join("")}</tbody></table>`;
+    } catch {
+      if (token !== request) return;
+      connections.textContent = "Could not load connection counts. Retrying…";
+      signature = undefined;
+    } finally {
+      if (reveal && token === request && !tab.hidden) {
+        connections.parentElement.scrollIntoView({ block: "nearest" });
+      }
+    }
   }
 
   function drawHistory(date, byDate, ids) {
@@ -194,7 +239,7 @@ export function activityCalendar(icons) {
   }));
   for (const root of [grid, history]) root.addEventListener("click", event => {
     const day = event.target.dataset.date;
-    if (day) select(day);
+    if (day) select(day, true);
   });
 
   function detail(event) {

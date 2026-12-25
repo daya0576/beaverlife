@@ -568,17 +568,43 @@ class Kernel:
                 self._attach_flows(name, [pipe for pipe in out if pipe["source"] == name])
         return out
 
+    @staticmethod
+    def _connection_refs(pipe, card, archives) -> set[str]:
+        kinds = card["archive_kinds"]
+        return {
+            ref for ref in pipe["l0_refs"] if ref in archives
+            and (not kinds or archives[ref]["kind"] in kinds)
+        }
+
+    def connection_activity(self, day: str) -> list[dict[str, Any]]:
+        """Return counts only, using the same archive ownership as Data Flow."""
+        result = []
+        for name, ext in self._sources.items():
+            pipes = self.list_pipelines(name)
+            if not pipes:
+                continue
+            archives = self.store.processed_archives(name)
+            rows = []
+            groups = []
+            for pipe in pipes:
+                for card in project_connections(ext, pipe):
+                    groups.append(self._connection_refs(pipe, card, archives))
+                    rows.append({
+                        "source": name, "pipeline_id": pipe["pipeline_id"],
+                        "title": pipe["title"], "platform": card["platform"],
+                    })
+            for row, counts in zip(rows, self.store.connection_counts(name, groups, day=day), strict=True):
+                result.append({**row, "counts": counts})
+        return result
+
     def _attach_flows(self, source: str, pipelines: list[dict[str, Any]]) -> None:
         archives = self.store.processed_archives(source)
         groups: list[set[str]] = []
         flows: list[dict[str, Any]] = []
         for pipe in pipelines:
             for card in pipe["connections"]:
-                kinds = card.pop("archive_kinds")
-                refs = {
-                    ref for ref in pipe["l0_refs"] if ref in archives
-                    and (not kinds or archives[ref]["kind"] in kinds)
-                }
+                refs = self._connection_refs(pipe, card, archives)
+                card.pop("archive_kinds")
                 if not refs:
                     continue
                 flow: dict[str, Any] = {

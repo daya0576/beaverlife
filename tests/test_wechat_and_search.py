@@ -591,6 +591,16 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
                 self.assertNotIn("Media", live["flow"]["l1_by_type"])
                 self.assertIn("Message", live["flow"]["l1_by_type"])
 
+                live_day = datetime.fromisoformat("2026-12-25T12:00:00Z").astimezone().date().isoformat()
+                daily = kernel.connection_activity(live_day)
+                self.assertEqual([(r["platform"], r["counts"]) for r in daily], [
+                    ("iOS", {}), ("macOS", {"Message": 1}),
+                ])
+                backup_day = datetime.fromtimestamp(1766500000).date().isoformat()
+                ios, desktop = kernel.connection_activity(backup_day)
+                self.assertIn("Message", ios["counts"])
+                self.assertEqual(desktop["counts"], {})
+
                 # A second account can still open an independent wechat-2 pipeline (1:N)
                 p_wx2 = kernel.start_pipeline("wechat", {"label": "WeChat · Account 2"})
                 self.assertEqual(p_wx2["pipeline_id"], "wechat-2")

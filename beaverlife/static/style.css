@@ -248,12 +248,23 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #stats-grid small{color:var(--muted);font-size:13px;font-weight:400}
 .day[aria-pressed=true]{outline:2px solid var(--fg);outline-offset:1px}
 .on-this-day h2{font-size:14px;font-weight:600;margin:0}
-#history-summary{overflow:auto;margin-top:10px;color:var(--muted);font-size:13px}
-#history-summary table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-#history-summary :is(th,td){font-weight:400;padding:7px 10px}
-#history-summary th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;padding-left:0}
-#history-summary tr > :last-child{padding-right:0}
-#history-summary tbody tr{color:var(--fg);border-top:1px solid var(--border-soft)}
+#history-summary,#day-summary{overflow:auto;margin-top:10px;color:var(--muted);font-size:13px}
+:is(#history-summary,#day-summary) table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+:is(#history-summary,#day-summary) :is(th,td){font-weight:400;padding:7px 10px}
+:is(#history-summary,#day-summary) th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;padding-left:0}
+:is(#history-summary,#day-summary) tr > :last-child{padding-right:0}
+:is(#history-summary,#day-summary) tbody tr{color:var(--fg);border-top:1px solid var(--border-soft)}
+#day-summary th:first-child{white-space:normal;overflow-wrap:anywhere;text-align:left}
+#day-summary .platform-tag{margin-left:6px}
+#day-summary svg{display:none}
+@media(max-width:600px){
+  #day-summary :is(th,td){padding-inline:4px}
+  #day-summary th:first-child{padding-left:0}
+  #day-summary th:last-child,#day-summary td:last-child{padding-right:0}
+  #day-summary th span.type-label{display:none}
+  #day-summary svg{display:inline;vertical-align:middle}
+  #day-summary .platform-tag{margin-left:0;display:block;width:fit-content}
+}
 #history-summary tr[aria-current] th{font-weight:600;color:var(--ok)}
 #history-summary button{font:inherit;border:0;color:inherit;cursor:pointer;background:none;padding:0}
 #history-summary button:hover{text-decoration:underline}

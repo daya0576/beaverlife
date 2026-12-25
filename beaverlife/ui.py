@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date
 import hashlib
 from http import HTTPStatus
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from beaverlife import __version__
-from beaverlife.core.activity import ActivityCache, Statistics, sample_l1
+from beaverlife.core.activity import ActivityCache, Statistics, day_filter, sample_l1
 from beaverlife.core.extension import (
     BaseExtension,
     SourceExtension,
@@ -395,6 +396,20 @@ def create_ui_server(
                     self._json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                     return
 
+                if path == "/api/statistics/connections":
+                    query = parse_qs(parsed.query, keep_blank_values=True)
+                    if set(query) != {"day"} or len(query["day"]) != 1:
+                        raise ValidationError("Select one day")
+                    day = query["day"][0]
+                    day_filter(day)
+                    res = resolve_home(home, config_path=config_path)
+                    if not res.initialized or not (res.home / "core.db").is_file():
+                        self._json([])
+                        return
+                    with closing(Kernel(res.home, read_only=True)) as kernel:
+                        register_builtin_extensions(kernel)
+                        self._json(kernel.connection_activity(day))
+                    return
                 if path in ("/api/activity", "/api/statistics", "/api/samples"):
                     res = resolve_home(home, config_path=config_path)
                     if path == "/api/statistics":

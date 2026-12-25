@@ -402,7 +402,7 @@ function render(snap) {
 const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const samples = samplePanel();
-const calendar = activityCalendar(PRIMITIVE_ICONS);
+const calendar = activityCalendar(PRIMITIVE_ICONS, getJson);
 const notice = document.getElementById("notice");
 const layout = document.querySelector(".layout");
 const activityError = document.getElementById("activity-error");
@@ -433,7 +433,7 @@ async function refreshStatistics() {
   try {
     const statistics = await getJson("/api/statistics");
     if (current !== catalog) return;
-    calendar.update(statistics, current.sources);
+    calendar.update(statistics, current);
     activityError.hidden = true;
   } catch {
     activityError.hidden = false;

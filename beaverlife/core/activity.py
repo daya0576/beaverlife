@@ -76,6 +76,26 @@ class ActivityCache:
             return stats
 
 
+def day_filter(day: str) -> tuple[list[str], list[str]]:
+    """Match the same server-local day in indexed sample and connection queries."""
+    clauses: list[str] = []
+    args: list[str] = []
+    try:
+        selected = date.fromisoformat(day)
+        if selected.isoformat() != day:
+            raise ValueError
+    except ValueError as exc:
+        raise ValidationError("Expected a calendar date (YYYY-MM-DD)") from exc
+    # Bound the indexed scan before applying the exact local-day expression.
+    # Allow for both the original offset and the server's offset.
+    if date.min.year < selected.year < date.max.year:
+        clauses.append("time >= ? AND time < ?")
+        args.extend([(selected - timedelta(days=2)).isoformat(), (selected + timedelta(days=3)).isoformat()])
+    clauses.extend([_DATED, f"{_LOCAL_DAY} = ?"])
+    args.append(day)
+    return clauses, args
+
+
 def sample_l1(
     home: Path | None, *, day: str = "", kind: str = "", source: str = ""
 ) -> list[dict[str, Any]]:
@@ -84,22 +104,7 @@ def sample_l1(
         raise ValidationError("Select a date or primitive type")
     if kind and kind not in VALID_PRIMITIVE_TYPES:
         raise ValidationError("Unknown primitive type")
-    clauses: list[str] = []
-    args: list[str] = []
-    if day:
-        try:
-            selected = date.fromisoformat(day)
-            if selected.isoformat() != day:
-                raise ValueError
-        except ValueError as exc:
-            raise ValidationError("Expected a calendar date (YYYY-MM-DD)") from exc
-        # Bound the indexed scan before applying the exact local-day expression.
-        # Allow for both the original offset and the server's offset.
-        if date.min.year < selected.year < date.max.year:
-            clauses.append("time >= ? AND time < ?")
-            args.extend([(selected - timedelta(days=2)).isoformat(), (selected + timedelta(days=3)).isoformat()])
-        clauses.extend([_DATED, f"{_LOCAL_DAY} = ?"])
-        args.append(day)
+    clauses, args = day_filter(day) if day else ([], [])
     if kind:
         clauses.append("type = ?")
         args.append(kind)

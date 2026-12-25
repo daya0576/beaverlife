@@ -17,6 +17,7 @@ import sys
 import tempfile
 from typing import Any
 
+from beaverlife.core.activity import day_filter
 from beaverlife.core.models import (
     L0Record,
     Message,
@@ -297,16 +298,20 @@ class Store:
         )
         return {row["ref"]: row for row in rows}
 
-    def connection_counts(self, source: str, groups: list[set[str]]) -> list[dict[str, int]]:
+    def connection_counts(self, source: str, groups: list[set[str]], *, day: str | None = None) -> list[dict[str, int]]:
         """Count each record once per connection, even if multiple snapshots contributed."""
         owners: dict[str, set[int]] = {}
         for i, refs in enumerate(groups):
             for ref in refs:
                 owners.setdefault(ref, set()).add(i)
         counts: list[dict[str, int]] = [{} for _ in groups]
+        clauses, args = day_filter(day) if day is not None else ([], [])
+        clauses.append("source = ?")
+        args.append(source)
+        index = "INDEXED BY idx_l1_time" if day is not None else ""
         for kind, provenance, count in self._conn.execute(
-            "SELECT type, provenance_json, COUNT(*) FROM l1_primitives "
-            "WHERE source = ? GROUP BY type, provenance_json", (source,)
+            f"SELECT type, provenance_json, COUNT(*) FROM l1_primitives {index} "
+            f"WHERE {' AND '.join(clauses)} GROUP BY type, provenance_json", args,
         ):
             for i in {i for ref in json.loads(provenance) for i in owners.get(ref, ())}:
                 counts[i][kind] = counts[i].get(kind, 0) + count
