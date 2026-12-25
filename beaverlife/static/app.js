@@ -61,8 +61,15 @@ document.getElementById("app-main").addEventListener("click", e => {
 
 const SOURCE_PLATFORMS = {
   wechat: [
-    { platform: "macOS", mode: "live", label: "Live sync", steps: ["await_db_key", "await_sync"] },
-    { platform: "iOS", mode: "history", label: "iPhone backup", steps: ["await_iphone_backup", "await_zip_export", "await_import"] }
+    {
+      platform: "macOS",
+      steps: ["await_db_key", "await_sync"],
+      setup: {
+        label: "iPhone backup or live sync",
+        prompt: "Ask whether to import an iPhone backup, set up live sync on macOS, or do both. For both, import history first and continue with live sync in the same pipeline."
+      }
+    },
+    { platform: "iOS", steps: ["await_iphone_backup", "await_zip_export", "await_import"] }
   ]
 };
 
@@ -71,23 +78,24 @@ function buildPrompt(src, option) {
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
   }
-  const mode = option?.mode ? ` for ${option.platform} (${option.label}, use -p mode=${option.mode})` : "";
-  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data${mode}. Keep existing pipelines separate.`;
+  const setup = option?.setup ? " " + option.setup.prompt : "";
+  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${setup} Keep existing pipelines separate.`;
 }
 
 function renderSourcePicker(list) {
   const groups = new Map();
   for (const src of list) {
-    const options = SOURCE_PLATFORMS[src.source] || [{ platform: "Other" }];
+    // A platform can label existing steps without offering a separate import.
+    const options = SOURCE_PLATFORMS[src.source]?.filter(option => option.setup) || [{ platform: "Other" }];
     for (const option of options) {
-      const { platform, label } = option;
+      const { platform, setup } = option;
       if (!groups.has(platform)) groups.set(platform, []);
       const title = esc(src.title || src.source);
       groups.get(platform).push(`
         <button class="src-tile" type="button" data-source="${esc(src.source)}"
                 data-prompt="${esc(buildPrompt(src, option))}" aria-label="Copy new import prompt for ${title} on ${esc(platform)}">
           ${renderSourceIcon(src)}
-          <span class="tile-name">${title}${label ? `<span class="src-stats">${esc(label)}</span>` : ""}</span>
+          <span class="tile-name">${title}${setup ? `<span class="src-stats">${esc(setup.label)}</span>` : ""}</span>
           <span class="tile-feedback" aria-hidden="true">Copied</span>
         </button>`);
     }
