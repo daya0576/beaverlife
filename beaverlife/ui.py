@@ -497,7 +497,7 @@ def _ssr_fragments(snapshot: dict[str, Any], origin: str | None = None) -> dict[
                     "</div>"
                     f"{_render_pipeline_box(snapshot, src)}"
                     '<div class="prompt-row">'
-                    f'<code class="prompt-text" id="p-{idx}">{_esc(prompt)}</code>'
+                    f'<code class="prompt-text" id="p-{idx}" data-source="{_esc(src["source"])}">{_esc(prompt)}</code>'
                     f'<button class="copy-btn" type="button" data-idx="{idx}">Copy</button>'
                     "</div>"
                     "</div>"
@@ -539,6 +539,8 @@ _HTML_TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Life Tracker</title>
+<!-- Wait for the complete server-rendered layout, not the polling script. -->
+<link rel="expect" href="#layout-end" blocking="render">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23fafafa'/%3E%3C/svg%3E">
 <script>
 document.documentElement.setAttribute("data-tab", location.hash === "#sources" ? "sources" : "home");
@@ -741,10 +743,10 @@ html[data-tab="sources"] .tab-btn[data-tab="sources"] .tab-left svg{opacity:1}
     </section>
   </main>
 </div>
+<span hidden id="layout-end"></span>
 
 <script>
 let SNAPSHOT = /*__SNAPSHOT__*/{};
-const SSR_ORIGIN = /*__SSR_ORIGIN__*/null;
 const PRIMITIVES = ["Message", "Document", "Media", "Entity"];
 const PRIMITIVE_ICONS = {
   Message: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
@@ -1015,8 +1017,13 @@ async function poll() {
   } catch (_) {}
 }
 
-if ((location.protocol === "http:" || location.protocol === "https:") && SSR_ORIGIN !== location.origin) {
-  render(SNAPSHOT);
+// A proxy can change the public origin. Correct only the affected prompt text.
+if (location.protocol === "http:" || location.protocol === "https:") {
+  const sources = new Map(SNAPSHOT.sources.map(src => [src.source, src]));
+  document.querySelectorAll(".prompt-text[data-source]").forEach(code => {
+    const prompt = buildPrompt(SNAPSHOT, sources.get(code.dataset.source));
+    if (code.textContent !== prompt) code.textContent = prompt;
+  });
 }
 setInterval(poll, 4000);
 </script>
@@ -1028,10 +1035,8 @@ setInterval(poll, 4000);
 def render_ui_html(snapshot: dict[str, Any], *, origin: str | None = None) -> str:
     frags = _ssr_fragments(snapshot, origin=origin)
     payload = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
-    origin_json = json.dumps(origin, ensure_ascii=False)
     html = (
         _HTML_TEMPLATE.replace("/*__SNAPSHOT__*/{}", payload)
-        .replace("/*__SSR_ORIGIN__*/null", origin_json)
         .replace("__SSR_VER_LABEL__", frags["ver_label"])
         .replace("__SSR_NAV_SRC_COUNT__", frags["nav_src_count"])
         .replace("__SSR_HOME_SUB__", frags["home_sub"])
@@ -1069,7 +1074,8 @@ def create_ui_server(
         ) -> None:
             self.send_response(int(status))
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
+            if status != HTTPStatus.NOT_MODIFIED:
+                self.send_header("Content-Length", str(len(body)))
             if etag is not None:
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("ETag", etag)
