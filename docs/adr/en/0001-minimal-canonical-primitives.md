@@ -1,6 +1,6 @@
 # ADR-0001: Primitives
 
-Proposed, 2026-12-25
+2026-12-25
 
 ## Context
 

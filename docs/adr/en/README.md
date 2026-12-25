@@ -6,12 +6,12 @@ As AI grows more capable, a carefully engineered memory system is often worse th
 
 ## Index
 
-| ID | Title | Status |
-|---|---|---|
-| [ADR-0001](0001-minimal-canonical-primitives.md) | Primitives | Proposed |
-| [ADR-0002](0002-layered-data-architecture.md) | Data Layers | Proposed |
-| [ADR-0003](0003-microkernel-extension-architecture.md) | Extensions | Draft |
-| [ADR-0004](0004-agentic-ingestion-state-machine.md) | Agentic Ingestion | Proposed |
-| [ADR-0005](0005-minimal-agentic-consumption-search.md) | Agentic Consumption | Proposed |
-| [ADR-0006](0006-core-extension-boundary.md) | Core Boundary | Draft |
-| [ADR-0007](0007-self-evolution-agent-issue.md) | Self-Evolution | Draft |
+| ID | Title |
+|---|---|
+| [ADR-0001](0001-minimal-canonical-primitives.md) | Primitives |
+| [ADR-0002](0002-layered-data-architecture.md) | Data Layers |
+| [ADR-0003](0003-microkernel-extension-architecture.md) | Extensions |
+| [ADR-0004](0004-agentic-ingestion-state-machine.md) | Agentic Ingestion |
+| [ADR-0005](0005-minimal-agentic-consumption-search.md) | Agentic Consumption |
+| [ADR-0006](0006-core-extension-boundary.md) | Core Boundary |
+| [ADR-0007](0007-self-evolution-agent-issue.md) | Self-Evolution |

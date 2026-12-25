@@ -23,14 +23,11 @@ def main() -> None:
     assert names == en_names, f"zh/en file sets differ: {set(names) ^ set(en_names)}"
     docs = []
     for name in names:
-        doc = {"id": "overview" if name == "README.md" else "adr-" + name[:4], "file": name, "status": ""}
+        doc = {"id": "overview" if name == "README.md" else "adr-" + name[:4], "file": name}
         for lang in ("zh", "en"):
             text = (ADR_DIR / lang / name).read_text("utf-8")
             title = re.search(r"^#\s+(.+)$", text, re.M).group(1).strip()
             doc[lang] = {"title": title, "body": text}
-            m = re.search(r"\b(Draft|Proposed|Accepted|Rejected|Deprecated|Superseded)\b", text)
-            if m and name != "README.md":
-                doc["status"] = m.group(1)
         docs.append(doc)
 
     payload = json.dumps(docs, ensure_ascii=False, indent=1).replace("</", "<\\/")

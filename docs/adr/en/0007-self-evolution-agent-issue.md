@@ -1,6 +1,6 @@
 # ADR-0007: Self-Evolution
 
-Draft, 2026-12-25
+2026-12-25
 
 ## Context
 

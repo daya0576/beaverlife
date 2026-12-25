@@ -6,12 +6,12 @@
 
 ## 索引
 
-| ID | 标题 | 状态 |
-|---|---|---|
-| [ADR-0001](0001-minimal-canonical-primitives.md) | 核心原语 | Proposed |
-| [ADR-0002](0002-layered-data-architecture.md) | 数据分层 | Proposed |
-| [ADR-0003](0003-microkernel-extension-architecture.md) | 一切皆扩展 | Draft |
-| [ADR-0004](0004-agentic-ingestion-state-machine.md) | Agentic 接入 | Proposed |
-| [ADR-0005](0005-minimal-agentic-consumption-search.md) | Agentic 使用 | Proposed |
-| [ADR-0006](0006-core-extension-boundary.md) | Core 边界 | Draft |
-| [ADR-0007](0007-self-evolution-agent-issue.md) | 自我进化 | Draft |
+| ID | 标题 |
+|---|---|
+| [ADR-0001](0001-minimal-canonical-primitives.md) | 核心原语 |
+| [ADR-0002](0002-layered-data-architecture.md) | 数据分层 |
+| [ADR-0003](0003-microkernel-extension-architecture.md) | 一切皆扩展 |
+| [ADR-0004](0004-agentic-ingestion-state-machine.md) | Agentic 接入 |
+| [ADR-0005](0005-minimal-agentic-consumption-search.md) | Agentic 使用 |
+| [ADR-0006](0006-core-extension-boundary.md) | Core 边界 |
+| [ADR-0007](0007-self-evolution-agent-issue.md) | 自我进化 |

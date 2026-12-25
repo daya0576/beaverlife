@@ -1,6 +1,6 @@
 # ADR-0003: Extensions
 
-Draft, 2026-12-25
+2026-12-25
 
 ## Context
 
