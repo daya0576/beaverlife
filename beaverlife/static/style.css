@@ -184,7 +184,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .calendar .day{scroll-margin-left:34px}
 .day,.activity-key i{display:block;border-radius:1px;aspect-ratio:1}
 .day,.activity-key i:first-of-type{background:var(--empty)}
-.day{width:100%;border:0;padding:0;cursor:crosshair}
+.day{width:100%;border:0;padding:0;cursor:pointer}
 .day:hover,.day:focus-visible{outline:1px solid var(--fg);outline-offset:1px}
 [data-level="1"]{background:var(--a1)}
 [data-level="2"]{background:var(--a2)}
