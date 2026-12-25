@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Embed docs/adr/{zh,en}/*.md into review/index.html so the page works offline via file://.
+"""Embed docs/adr/{zh,en}/*.md into docs/site/index.html so the page works offline via file://.
 
 Chinese and English are maintained as two separate file trees with identical file names.
 
-Usage: python3 tools/build_review.py
+Usage: python3 docs/site/build.py
 """
 import json
 import pathlib
 import re
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-ADR_DIR = ROOT / "docs" / "adr"
-TEMPLATE = ROOT / "tools" / "review.template.html"
-OUT = ROOT / "review" / "index.html"
+SITE = pathlib.Path(__file__).resolve().parent
+ROOT = SITE.parent.parent
+ADR_DIR = SITE.parent / "adr"
+TEMPLATE = SITE / "template.html"
+OUT = SITE / "index.html"
 PLACEHOLDER = "/*__DOCS__*/[]"
 
 

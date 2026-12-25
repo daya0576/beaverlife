@@ -18,12 +18,12 @@ Personal data as context for AI agents.
 
 ![preview](docs/assets/preview.png)
 
-The repository is private, so GitHub Pages is not available. Clone and open `review/index.html` in a browser.
+The repository is private, so GitHub Pages is not available. Clone and open `docs/site/index.html` in a browser.
 
 ## Build
 
 After editing any ADR, regenerate the page:
 
 ```
-python3 tools/build_review.py
+python3 docs/site/build.py
 ```
