@@ -105,7 +105,7 @@ function buildPrompt(src, option) {
     return `Read ${url} and help me add RSS or Atom feeds. Ask for the public feed URLs if missing. Check existing RSS connections first. Start one new pipeline per new URL with -p url=... and import each by its pipeline ID.`;
   }
   if (src.source === "apple-mail") {
-    return `Read ${url} and help me add Apple Mail accounts. Check existing pipelines for overlapping paths, including whole-library imports. Confirm each local account directory and display label with me first. Start one new pipeline per new account with -p path=... -p account=... and import by pipeline ID. Never default to the whole library.`;
+    return `Read ${url} and help me connect Apple Mail as one local library. Check existing imports first to avoid duplicates. Confirm access and scope with me before importing.`;
   }
   const setup = option?.setup ? " " + option.setup.prompt : "";
   return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data.${setup} Keep existing pipelines separate.`;
@@ -200,7 +200,7 @@ function renderImportDetails(pipe, showAction) {
     ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}`;
 }
 
-const addLabels = { rss: "Add feed", "apple-mail": "Add account" };
+const addLabels = { rss: "Add feed" };
 
 function connectionStats(pipe, source) {
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");

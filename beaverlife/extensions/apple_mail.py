@@ -76,7 +76,7 @@ class AppleMailToL0(SnapshotSource):
         "path": "Local account directory, mailbox or message file (default: ~/Library/Mail)",
         "account": "Display label for one account; requires its local directory in path",
     }
-    hint = "Confirm Mail access and scope. For separate accounts, start one pipeline per account directory."
+    hint = "Confirm access and scope before importing the local Mail library."
 
     def _options(self, params):
         data = super()._options(params)
@@ -93,7 +93,7 @@ class AppleMailToL0(SnapshotSource):
             path = Path(data["path"])
             if path != Path("~/Library/Mail").expanduser():
                 return path.name
-        return "Local Mail library" if state == "done" else self.title
+        return self.title
 
     def describe_state(self, state, data, ctx):
         view = super().describe_state(state, data, ctx)
