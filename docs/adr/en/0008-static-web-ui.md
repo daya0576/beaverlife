@@ -4,9 +4,13 @@
 
 ## Context
 
-Life Tracker is a local dashboard for browsing statistics and guiding imports. Rendering the same cards in Python on first load and JavaScript on refresh creates two implementations that can disagree. Filters and charts need browser state, but they do not justify a separate frontend service or build toolchain.
+beaverlife is designed for agents first. Users should not have to learn an admin console before they can ask an agent to do something. Life Tracker therefore keeps the graphical interface as simple as possible.
+
+Rendering the same cards in Python on first load and JavaScript on refresh creates two implementations that can disagree. Filters and charts do not justify a separate frontend service or build toolchain.
 
 ## Decision
+
+**Show only what people need to see or do directly.** Users can review statistics and progress, choose a source and copy a prompt. The agent guides ingestion as described in [ADR-0004](0004-agentic-ingestion-state-machine.md). Do not duplicate that workflow with a wizard for each source.
 
 **Separate the code, ship one application.** `beaverlife ui` serves the frontend and backend from the same origin. The Python package includes the static assets and works offline without Node.js, a bundler, or a CDN.
 
@@ -15,7 +19,7 @@ Life Tracker is a local dashboard for browsing statistics and guiding imports. R
 | Python standard-library HTTP server | Serve packaged assets, read-only JSON under `/api/`, and agent guides under `/welcome/`. Return exact counts and structured data, not HTML fragments or formatted labels. |
 | Browser | Use semantic HTML, native CSS and JavaScript ES modules in `beaverlife/static/`. Own layout, navigation, filters, formatting and rendering. Use the same rendering code on first load and refresh. |
 
-For example, the backend returns daily counts by record type. The browser selects the year and type and draws the heatmap with CSS Grid. It never downloads individual messages to compute the chart. The UI hands off ingestion to the agent via [ADR-0004](0004-agentic-ingestion-state-machine.md).
+For example, the backend returns daily counts by record type. The browser selects the year and type and draws the heatmap with CSS Grid. It never downloads individual messages to compute the chart.
 
 ## Visual style
 
