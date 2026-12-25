@@ -132,13 +132,14 @@
         </form>
         <h3>Import steps</h3>
         <ol class="sm-steps" aria-label="Import steps"></ol>
-        <header class="connection-heading">
-          <h3>Prompt for your AI agent</h3>
-          <button class="continue-btn" type="button">
-            <span>Copy prompt</span><span class="tile-feedback">Copied</span>
+        <h3>Prompt for your AI agent</h3>
+        <div class="prompt-box">
+          <p id="preview-prompt"></p>
+          <button class="copy-prompt-btn" type="button" aria-label="Copy prompt" title="Copy prompt">
+            <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <svg class="icon-copied" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
           </button>
-        </header>
-        <p id="preview-prompt"></p>
+        </div>
       </dialog>
     </section>
 

@@ -244,7 +244,14 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #connection-preview>h3{margin:22px 0 0;font-size:13px;font-weight:600}
 #connection-preview .sm-steps{margin-bottom:22px}
 #connection-preview .sm-step{color:var(--fg);text-wrap:balance}
-#preview-prompt{font-size:13px;background:var(--code-bg);padding:12px;border-radius:7px;margin:8px 0 0;overflow-wrap:anywhere;user-select:all}
+.prompt-box{position:relative;background:var(--code-bg);border-radius:7px;margin:8px 0 0}
+#preview-prompt{font-size:13px;padding:12px 42px 12px 12px;margin:0;overflow-wrap:anywhere;user-select:all}
+.copy-prompt-btn{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:28px;height:28px;padding:0;background:none;border:0;border-radius:6px;color:var(--muted);cursor:pointer;transition:color .15s,background .15s}
+.copy-prompt-btn:hover,.copy-prompt-btn:focus-visible{background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--fg)}
+.copy-prompt-btn svg{grid-area:1/1;transition:opacity .15s}
+.copy-prompt-btn .icon-copied,.copy-prompt-btn.copied .icon-copy{opacity:0}
+.copy-prompt-btn.copied{color:var(--ok)}
+.copy-prompt-btn.copied .icon-copied{opacity:1}
 
 @media (max-width:780px){
   .layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}

@@ -139,7 +139,7 @@ document.getElementById("sources-list").addEventListener("click", event => {
     <span class="platform-tag">${esc(path.platform || "Other")}</span>`;
   preview.querySelector(".sm-steps").innerHTML = renderSteps(path.steps);
   preview.querySelector("#preview-prompt").textContent = prompt;
-  const copy = preview.querySelector(".continue-btn");
+  const copy = preview.querySelector(".copy-prompt-btn");
   copy.dataset.prompt = prompt;
   copy.classList.remove("copied");
   preview.showModal();
