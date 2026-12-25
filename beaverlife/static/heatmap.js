@@ -107,7 +107,7 @@ export function activityCalendar(icons, getJson, refresh) {
       year.value = y;
     }
     dateInput.value = date;
-    dateToggle.textContent = date ? "All dates" : "Today";
+    dateToggle.textContent = date ? "All dates" : stats.dayLabel || "Today";
     drawCalendar();
     revealDate();
     drawConnections(date, reveal);

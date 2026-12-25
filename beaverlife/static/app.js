@@ -27,15 +27,16 @@ function renderSourceIcon(src) {
   return '<div class="' + cls + '">' + svg + "</div>";
 }
 
+const demo = document.getElementById("demo-data") ? await import("./demo.js") : null;
 const tabs = [...document.querySelectorAll(".tab-btn")];
 
 function syncTab() {
-  const hash = location.hash.slice(1);
+  const hash = location.hash.slice(1) || (demo ? "statistics" : "");
   const legacy = hash === "timeline" ? "statistics" : ["sources", "pipelines"].includes(hash) ? "connections" : hash;
   const tab = tabs.find(link => link.dataset.tab === legacy)
     || tabs.find(link => link.pathname === location.pathname)
     || tabs[0];
-  if (location.hash || location.pathname !== tab.pathname) {
+  if (!demo && (location.hash || location.pathname !== tab.pathname)) {
     history.replaceState(null, "", tab.pathname + location.search);
   }
   const next = tab.dataset.tab;
@@ -55,7 +56,7 @@ function syncTab() {
 
 document.addEventListener("click", e => {
   const link = e.target.closest("a.tab-btn, a[data-jump]");
-  if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (demo || !link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   if (link.pathname === location.pathname) return;
   history.pushState(null, "", link.pathname);
@@ -85,6 +86,7 @@ const WECHAT_SETUP = {
 };
 
 function buildPrompt(src, setup) {
+  if (demo) return demo.prompt(src, setup);
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
@@ -364,7 +366,7 @@ function render(snap) {
     ? list.filter(s => s.l0_count > 0 || s.l1_count > 0).length
     : 0;
 
-  document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
+  document.getElementById("ver-label").textContent = demo ? "Demo" : "v" + (snap.version || "0.1.0");
   document.getElementById("home-sub").textContent = snap.initialized
     ? "Review your archives and imported records."
     : "Start your first import in Connections to set up storage.";
@@ -411,7 +413,7 @@ function render(snap) {
   document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }
 
-const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS };
+const graphOptions = { renderSourceIcon, icons: PRIMITIVE_ICONS, getJson };
 const flow = dataFlow(document.getElementById("flow"), graphOptions);
 const calendar = activityCalendar(PRIMITIVE_ICONS, getJson, refreshStatistics);
 const notice = document.getElementById("notice");
@@ -425,9 +427,10 @@ const loading = setTimeout(() => {
   notice.hidden = false;
 }, 400);
 
-async function getJson(path) {
+async function getJson(path, options) {
+  if (demo) return demo.read(path);
   // The server sends no-store. Default fetch options reuse the initial preloads.
-  const response = await fetch(path);
+  const response = await fetch(path, options);
   if (!response.ok) throw new Error("Request failed");
   return response.json();
 }
@@ -472,7 +475,7 @@ async function poll() {
     notice.classList.add("error");
     notice.textContent = snapshot ? "Showing the last available data. Retrying…" : "Could not load Life Tracker. Retrying…";
   } finally {
-    setTimeout(poll, 4000);
+    if (!demo) setTimeout(poll, 4000);
   }
 }
 

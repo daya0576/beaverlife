@@ -27,6 +27,7 @@ from beaverlife.core.extension import (
 )
 from beaverlife.core.kernel import Kernel, resolve_home
 from beaverlife.core.models import ValidationError
+from beaverlife.demo import demo_page
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.live import attach_live_days
 
@@ -37,7 +38,7 @@ _STATIC = Path(__file__).with_name("static")
 _ASSETS = {
     **{path: ("index.html", "text/html") for path in ("/", "/index.html", "/statistics", "/connections", "/flow")},
     "/static/style.css": ("style.css", "text/css"),
-    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow")},
+    **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow", "demo")},
 }
 
 
@@ -435,6 +436,9 @@ def create_ui_server(
             try:
                 parsed = urlparse(self.path)
                 path = parsed.path
+                if path in ("/demo", "/demo/"):
+                    self._send("text/html", demo_page(previews), static=True)
+                    return
                 if path in _ASSETS:
                     name, mime = _ASSETS[path]
                     self._send(mime, (_STATIC / name).read_bytes(), static=True)

@@ -167,9 +167,7 @@ export function dataFlow(root, options) {
     query.set("type", type);
     body.textContent = "Loading…";
     try {
-      const response = await fetch("/api/flow?" + query, { signal });
-      if (!response.ok) throw new Error("Flow request failed");
-      const rows = await response.json();
+      const rows = await options.getJson("/api/flow?" + query, { signal });
       if (signal.aborted) return;
       if (rows.length) body.replaceChildren(tableFor(type, rows));
       else body.textContent = "No matching records.";
