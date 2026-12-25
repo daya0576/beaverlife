@@ -1,4 +1,4 @@
-import { countHtml, esc } from "./format.js";
+import { countHtml, esc, recordNames } from "./format.js";
 
 // Dates are server-local calendar labels, not browser-local instants.
 function shiftDay(day, offset) {
@@ -19,7 +19,7 @@ export function activityCalendar(icons) {
   const year = document.getElementById("activity-year");
   const summary = document.getElementById("activity-summary");
   const buttons = [...document.querySelectorAll(".activity-types button")];
-  const types = buttons.slice(1).map(btn => btn.textContent);
+  const types = buttons.slice(1).map(btn => btn.value);
   let stats, signature;
   let filter = "All";
   let names = new Map();
@@ -87,7 +87,7 @@ export function activityCalendar(icons) {
     for (let day = date; types.some(type => data[type][day]); day = shiftDay(day, -1)) streak++;
     metrics.innerHTML = types.map(type => `
       <div class="metric">
-        <div class="metric-k prim-label">${icons[type]}${type}</div>
+        <div class="metric-k prim-label">${icons[type]}${recordNames[type]}</div>
         <div class="metric-v">${countHtml(data[type][date])}</div>
       </div>`).join("") + `
       <div class="metric" title="Consecutive active days ending on ${date}">
@@ -122,7 +122,7 @@ export function activityCalendar(icons) {
   }
 
   function drawCalendar() {
-    buttons.forEach(btn => btn.setAttribute("aria-pressed", btn.textContent === filter));
+    buttons.forEach(btn => btn.setAttribute("aria-pressed", btn.value === filter));
     const selected = filter === "All" ? types : [filter];
     // The server has already assigned local calendar dates. Use UTC arithmetic
     // here so the browser's time zone and daylight saving cannot shift a cell.
@@ -189,7 +189,7 @@ export function activityCalendar(icons) {
   });
   source.addEventListener("change", () => select(dateInput.value));
   buttons.forEach(btn => btn.addEventListener("click", () => {
-    filter = btn.textContent;
+    filter = btn.value;
     drawCalendar();
   }));
   for (const root of [grid, history]) root.addEventListener("click", event => {
@@ -201,7 +201,7 @@ export function activityCalendar(icons) {
     const day = event.target.dataset.date;
     if (!day) return;
     const selected = filter === "All" ? types : [filter];
-    summary.innerHTML = day + " · " + selected.map(type => `${type} ${countHtml(data[type]?.[day])}`).join(" · ");
+    summary.innerHTML = day + " · " + selected.map(type => `${recordNames[type]} ${countHtml(data[type]?.[day])}`).join(" · ");
   }
   grid.addEventListener("pointerover", detail);
   grid.addEventListener("focusin", detail);

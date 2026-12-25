@@ -1,8 +1,10 @@
+import { recordNames } from "./format.js";
+
 const columns = {
   Message: { time: "Time", source: "Source", sender: "Sender", thread: "Thread", body: "Body" },
   Document: { time: "Time", source: "Source", title: "Title", text: "Text" },
-  Media: { time: "Time", source: "Source", mime_type: "Type", caption: "Caption", external_ref: "Reference" },
-  Entity: { source: "Source", kind: "Kind", name: "Name", account: "Account", aliases: "Aliases" },
+  Media: { time: "Time", source: "Source", mime_type: "Media type", caption: "Caption", external_ref: "Reference" },
+  Entity: { source: "Source", kind: "Entity type", name: "Name", account: "Account", aliases: "Aliases" },
 };
 
 // Never fill in a historical name from the current address book. Older L1
@@ -24,7 +26,7 @@ function tableFor(type, records) {
   const table = document.createElement("table");
   table.className = "samples";
   wrapper.append(table);
-  table.createCaption().textContent = type;
+  table.createCaption().textContent = recordNames[type];
   const header = table.createTHead().insertRow();
   for (const title of Object.values(fields)) {
     const th = document.createElement("th");
@@ -90,7 +92,7 @@ export function samplePanel() {
     pending = new AbortController();
     const { signal } = pending;
     selection = query;
-    title.textContent = ["Samples", query.day || "All dates", query.source].filter(Boolean).join(" · ");
+    title.textContent = ["Samples", query.day, query.source].filter(Boolean).join(" · ");
     body.textContent = "Loading samples…";
     refresh.disabled = true;
     panel.hidden = false;
@@ -106,7 +108,7 @@ export function samplePanel() {
       }
       if (!records.length) body.textContent = "No matching records.";
     } catch {
-      if (!signal.aborted) body.textContent = "Could not load samples. Try refreshing.";
+      if (!signal.aborted) body.textContent = "Could not load samples. Select Refresh to try again.";
     } finally {
       if (!signal.aborted) {
         refresh.disabled = false;

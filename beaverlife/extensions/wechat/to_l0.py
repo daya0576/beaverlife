@@ -471,11 +471,11 @@ class WechatToL0(SourceExtension):
     initial_state = "await_iphone_backup"
 
     steps = (
-        StepSpec("await_iphone_backup", "iPhone Backup"),
-        StepSpec("await_zip_export", "Export Archive", ("exporting",)),
-        StepSpec("await_import", "Import Archive", states=("await_import", "storing", "done")),
-        StepSpec("await_db_key", "Database Key", states=("await_desktop_login", "checking_client", "await_db_key")),
-        StepSpec("await_sync", "Live Sync", states=("await_sync", "syncing", "saving_sync", "live_done")),
+        StepSpec("await_iphone_backup", "iPhone backup"),
+        StepSpec("await_zip_export", "Export archive", ("exporting",)),
+        StepSpec("await_import", "Import archive", states=("await_import", "storing", "done")),
+        StepSpec("await_db_key", "Database key", states=("await_desktop_login", "checking_client", "await_db_key")),
+        StepSpec("await_sync", "Live sync", states=("await_sync", "syncing", "saving_sync", "live_done")),
     )
 
     def connections_for(self, state, data):

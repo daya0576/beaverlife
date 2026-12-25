@@ -1,3 +1,5 @@
+export const recordNames = { Message: "Messages", Document: "Documents", Media: "Media", Entity: "Entities" };
+
 export function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

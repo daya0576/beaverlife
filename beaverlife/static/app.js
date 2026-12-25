@@ -1,4 +1,4 @@
-import { esc, countHtml, fmtBytes } from "./format.js";
+import { esc, countHtml, fmtBytes, recordNames } from "./format.js";
 import { activityCalendar } from "./heatmap.js";
 import { samplePanel } from "./samples.js";
 import { dataFlow } from "./flow.js";
@@ -124,7 +124,7 @@ function renderSourcePicker(list) {
       const title = esc(src.title || src.source);
       groups.get(platform).push(`
         <button class="src-tile" type="button" data-source="${esc(src.source)}"
-                data-prompt="${esc(buildPrompt(src, option))}" aria-label="Copy new import prompt for ${title} on ${esc(platform)}">
+                data-prompt="${esc(buildPrompt(src, option))}" aria-label="Copy import prompt for ${title} on ${esc(platform)}">
           ${renderSourceIcon(src)}
           <span class="tile-name">${title}${setup ? `<span class="src-stats">${esc(setup.label)}</span>` : ""}</span>
           <span class="tile-feedback" aria-hidden="true">Copied</span>
@@ -135,7 +135,7 @@ function renderSourcePicker(list) {
     <section class="platform-group">
       <h2 class="platform-tag">${esc(platform)}</h2>
       ${tiles.join("")}
-    </section>`).join("") || '<p class="page-sub">No connections available.</p>';
+    </section>`).join("") || '<p class="page-sub">No sources available.</p>';
 }
 
 function importSummary(pipe, source) {
@@ -166,7 +166,7 @@ function renderLiveDays(pipe) {
   const days = pipe.live_days.map(day => {
     const label = runLabels[day.status] || runLabels.none;
     const when = day.date + (day.time ? " " + day.time : "");
-    const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + " new records" : "";
+    const delta = Number.isInteger(day.delta) ? " · " + day.delta.toLocaleString("en-US") + (day.delta === 1 ? " new record" : " new records") : "";
     const detail = esc(when + " · " + label + delta);
     return `<span class="sync-day ${esc(day.status)}" role="img" tabindex="0" aria-label="${detail}"></span>`;
   }).join("");
@@ -176,8 +176,8 @@ function renderLiveDays(pipe) {
 function continueButton(pipe) {
   if (pipe.past) return "";
   return `<button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(pipe))}"
-      aria-label="Copy prompt to continue ${esc(pipe.title || pipe.source)}">
-    <span>Copy to continue</span><span class="tile-feedback">Copied</span>
+      aria-label="Copy prompt to continue the import from ${esc(pipe.title || pipe.source)}">
+    <span>Copy prompt</span><span class="tile-feedback">Copied</span>
   </button>`;
 }
 
@@ -200,16 +200,16 @@ function renderImportDetails(pipe, showAction) {
       ${showAction ? continueButton(pipe) : ""}
     </header>
     <ol class="sm-steps" aria-label="Import progress">${items}</ol>
-    ${next ? `<p class="next-step"><strong>Next step</strong> ${esc(next)}</p>` : ""}`;
+    ${next ? `<p class="next-step"><strong>Next step:</strong> ${esc(next)}</p>` : ""}`;
 }
 
-const addLabels = { rss: "Add feed" };
+const addLabels = { rss: "Copy prompt to add feed" };
 
 function connectionStats(pipe, source) {
-  const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Awaiting import" : "");
+  const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Waiting to import" : "");
   const state = pipe.category === "failed" ? '<span class="sync-error">Failed</span>'
     : pipe.category === "running" ? "Running"
-    : pipe.category === "idle" && pipe.steps?.at(-1)?.status === "waiting" ? "Awaiting processing" : "";
+    : pipe.category === "idle" && pipe.steps?.at(-1)?.status === "waiting" ? "Processing pending" : "";
   return [progress, state].filter(Boolean).join(" · ");
 }
 
@@ -218,11 +218,11 @@ function renderInputs(pipes, source) {
   const add = addLabels[source.source];
   return `<section class="connection-inputs">
     <header class="connection-heading">
-      <h3>Sources</h3>
-      ${multiple ? '<button class="all-inputs" type="button" data-filter="">All</button>' : ""}
+      <h3>Feeds</h3>
+      ${multiple ? '<button class="all-inputs" type="button" data-filter="">All feeds</button>' : ""}
       <button class="continue-btn" type="button" data-prompt="${esc(buildPrompt(source))}"
-              aria-label="Copy prompt: ${add} to ${esc(source.title)}">
-        <span>+ ${add}</span><span class="tile-feedback">Copied</span>
+              aria-label="Copy prompt to add a feed to ${esc(source.title)}">
+        <span>${add}</span><span class="tile-feedback">Copied</span>
       </button>
     </header>
     <div class="input-list">${pipes.map(pipe => {
@@ -247,7 +247,7 @@ function renderConnection(pipes, source, key, open) {
   const platform = first.platform ? `<span class="platform-tag">${esc(first.platform)}</span>` : "";
   const multiple = pipes.length > 1;
   const stats = multiple
-    ? [countHtml(pipes.length) + " sources", importSummary(source, source),
+    ? [countHtml(pipes.length) + " feeds", importSummary(source, source),
        pipes.some(p => p.category === "failed") ? '<span class="sync-error">Failed</span>' : ""].filter(Boolean).join(" · ")
     : connectionStats(first, source);
   return `<div class="source-row">
@@ -263,7 +263,7 @@ function renderConnection(pipes, source, key, open) {
       <div class="connection-body">
         ${grouped ? renderInputs(pipes, source) : ""}
         <section class="connection-flow" hidden>
-          <header class="connection-heading"><h3>Data Flow</h3></header>
+          <header class="connection-heading"><h3>Data flow</h3></header>
           <div class="inline-graph"></div>
         </section>
         <section class="import-details" hidden></section>
@@ -351,14 +351,14 @@ function render(snap) {
 
   document.getElementById("ver-label").textContent = "v" + (snap.version || "0.1.0");
   document.getElementById("home-sub").textContent = snap.initialized
-    ? "Data coverage and quality."
-    : "First run — storage has not been initialized yet.";
+    ? "Review your archives and imported records."
+    : "Start your first import in Connections to set up storage.";
 
   const repoUrl = snap.repo_url || "https://github.com/daya0576/beaverlife";
   const repoLabel = repoUrl.replace(/^https?:\/\//, "");
   const storageHtml = snap.initialized
     ? '<code class="inline-code">' + esc(snap.home) + "</code>"
-    : '<div class="row-between"><span style="color:var(--muted)">Not initialized</span><button class="text-btn" type="button" data-jump="connections">Choose storage via Connections &rarr;</button></div>';
+    : '<div class="row-between"><span style="color:var(--muted)">Not set up</span><button class="text-btn" type="button" data-jump="connections">Go to Connections &rarr;</button></div>';
 
   document.getElementById("overview-card").innerHTML =
     '<div class="kv">' +
@@ -370,20 +370,21 @@ function render(snap) {
 
   const totalL1 = Math.max(0, Number(totals.l1_records || 0));
   document.getElementById("metrics-grid").innerHTML =
-    '<div class="metric"><div class="metric-k">Sources</div><div class="metric-v">' + countHtml(importedSources) + " / " + countHtml(list.length) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Sources with data</div><div class="metric-v">' + countHtml(importedSources) + " / " + countHtml(list.length) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + countHtml(totals.l0_archives) + "</div></div>" +
-    '<div class="metric"><div class="metric-k">Raw Size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Archive size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + countHtml(totalL1) + "</div></div>";
 
+  document.getElementById("sample-hint").hidden = !PRIMITIVES.some(t => byType[t] > 0);
   document.getElementById("type-table").innerHTML = PRIMITIVES.map(t => {
     const val = Number(byType[t] || 0);
     const pct = totalL1 > 0 ? Math.max(val > 0 ? 2 : 0, Math.round((val / totalL1) * 100)) : 0;
     return (
       "<tr>" +
-        '<td class="type-name"><span class="prim-label">' + (PRIMITIVE_ICONS[t] || "") + "<span>" + esc(t) + "</span></span></td>" +
+        '<td class="type-name"><span class="prim-label">' + (PRIMITIVE_ICONS[t] || "") + "<span>" + recordNames[t] + "</span></span></td>" +
         '<td class="type-bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></td>' +
         '<td class="type-num">' + (val
-          ? '<button type="button" data-type="' + t + '" aria-label="Inspect ' + t + ' samples">' + countHtml(val) + '</button>'
+          ? '<button type="button" data-type="' + t + '" aria-label="View ' + t.toLowerCase() + ' samples">' + countHtml(val) + '</button>'
           : "0") + "</td>" +
       "</tr>"
     );
@@ -436,7 +437,7 @@ async function refreshStatistics() {
     activityError.hidden = true;
   } catch {
     activityError.hidden = false;
-    activityError.textContent = "Statistics unavailable. Retrying…";
+    activityError.textContent = "Could not load statistics. Retrying…";
   }
 }
 
@@ -463,7 +464,7 @@ async function poll() {
     clearTimeout(loading);
     notice.hidden = false;
     notice.classList.add("error");
-    notice.textContent = snapshot ? "Showing the last available data. Retrying…" : "Cannot load Life Tracker. Retrying…";
+    notice.textContent = snapshot ? "Showing the last available data. Retrying…" : "Could not load Life Tracker. Retrying…";
   } finally {
     setTimeout(poll, 4000);
   }

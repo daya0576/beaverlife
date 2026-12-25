@@ -158,7 +158,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                                  [("ios_backup", 1, 1)])
                 self.assertEqual(set(archives[0]), {"kind", "count", "bytes", "latest"})
                 self.assertNotIn("data", api_ready["pipelines"][0])
-                self.assertIn("Live Sync", [step["label"] for step in api_ready["pipelines"][0]["steps"]])
+                self.assertIn("Live sync", [step["label"] for step in api_ready["pipelines"][0]["steps"]])
                 for route in ("api/samples", "api/samples?type=Invalid", "api/samples?day=2025-02-29",
                               "api/samples?type=Message&limit=100", "static/../ui.py"):
                     with self.assertRaises(HTTPError) as err:

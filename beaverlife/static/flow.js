@@ -1,6 +1,5 @@
-import { countHtml, esc, fmtBytes } from "./format.js";
+import { countHtml, esc, fmtBytes, recordNames } from "./format.js";
 
-const recordNames = { Message: "Messages", Document: "Documents", Media: "Media", Entity: "Entities" };
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
 function archivePlatform(source, kind) {
@@ -190,12 +189,12 @@ export function dataFlow(root, options) {
     if (!nodes.size) {
       selected = null;
       graph = null;
-      root.innerHTML = options.inline ? "" : '<div class="panel">No completed imports yet. <button class="text-btn" data-jump="connections">View connections →</button></div>';
+      root.innerHTML = options.inline ? "" : '<div class="panel">No archives yet. <button class="text-btn" data-jump="connections">Go to Connections →</button></div>';
       return;
     }
     const lanes = columns.map((column, i) => `
       <section class="flow-lane">
-        <h2>${["Raw", "Records", "Views"][i] || "Views"}</h2>
+        <h2>${["Archives (L0)", "Records (L1)", "Views"][i] || "Views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
           <button type="button" data-node="${esc(id)}" class="flow-node">
             ${node.icon || ""}<span><strong>${esc(node.title)}</strong><span>${node.note}</span></span>

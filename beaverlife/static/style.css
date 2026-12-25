@@ -109,7 +109,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 @container (max-width:680px){
   .flow-graph{flex-direction:column;gap:46px;padding:20px 12px}
   .flow-lane{flex-direction:row;gap:6px;align-items:center}
-  .flow-lane h2{width:46px;text-align:left;font-size:11px;letter-spacing:0}
+  .flow-lane h2{width:5em;text-align:left;font-size:11px;letter-spacing:0}
   .flow-stack{flex-direction:row;gap:8px;min-width:0}
   .flow-node{flex:1;min-width:0;flex-direction:column;justify-content:center;text-align:center;padding:10px 4px;gap:4px}
   .flow-node strong{font-size:12px}
@@ -119,7 +119,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .flow-graph{padding-inline:5px}
   .flow-stack{gap:4px}
   .flow-lane{gap:3px}
-  .flow-lane h2{width:42px;font-size:10px}
+  .flow-lane h2{font-size:10px}
   .flow-node{padding-inline:1px}
   .flow-node strong{font-size:11px}
 }
