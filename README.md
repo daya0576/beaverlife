@@ -21,3 +21,7 @@ After editing any ADR, regenerate the page:
 ```
 python3 docs/site/build.py
 ```
+
+## License
+
+[MITNC-1.1](LICENSE): MIT with an exclusion for AI labs that restrict public research. Source-available, not OSI open source.
