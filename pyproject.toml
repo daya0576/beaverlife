@@ -1,0 +1,20 @@
+[project]
+name = "beaverlife"
+version = "0.1.0"
+description = "Personal data as context for AI agents"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+beaverlife = "beaverlife.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

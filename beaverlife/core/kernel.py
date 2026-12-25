@@ -1,0 +1,601 @@
+"""Microkernel registry, DAG orchestrator, state machine runtime, and tool router."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+import os
+from pathlib import Path
+from typing import Any
+
+from beaverlife.core.credentials import CredentialStore
+from beaverlife.core.extension import (
+    ActionSpec,
+    BaseExtension,
+    IngestionError,
+    SourceContext,
+    SourceExtension,
+    StateView,
+    TransformContext,
+    TransformExtension,
+    ViewContext,
+    ViewExtension,
+)
+from beaverlife.core.models import (
+    PrimitiveType,
+    SOURCE_RE,
+    VALID_PRIMITIVE_TYPES,
+    ValidationError,
+)
+from beaverlife.core.store import SourceStateRow, Store
+
+RESERVED_INGESTION_TOOLS = frozenset({"list", "status", "act", "inspect"})
+
+
+def default_home() -> Path:
+    return Path(os.environ.get("BEAVERLIFE_HOME", "~/.beaverlife")).expanduser()
+
+
+class Kernel:
+    """Core microkernel implementing ADR-0003, ADR-0004, ADR-0005, and ADR-0006."""
+
+    def __init__(self, home: Path | str | None = None) -> None:
+        self.home = Path(home).expanduser().resolve() if home is not None else default_home().resolve()
+        self.store = Store(self.home)
+        self.credentials = CredentialStore(self.home / "credentials.json")
+
+        self._extensions: dict[str, BaseExtension] = {}
+        self._sources: dict[str, SourceExtension] = {}
+        self._transforms_by_source: dict[str, list[TransformExtension]] = {}
+        self._views: dict[str, ViewExtension] = {}
+        self._tools: dict[str, tuple[str, Callable[..., Any]]] = {}
+
+    def close(self) -> None:
+        self.store.close()
+
+    # --- Extension Registration & Graph Validation ---
+
+    def register(self, ext: BaseExtension) -> None:
+        if not ext.name or not ext.inputs or not ext.output or not ext.version:
+            raise ValidationError(
+                f"Extension {ext!r} must declare non-empty name, input, output, and version"
+            )
+        if ext.name in self._extensions:
+            raise ValidationError(f"Duplicate extension name: {ext.name!r}")
+
+        if isinstance(ext, SourceExtension):
+            self._register_source(ext)
+        elif isinstance(ext, TransformExtension):
+            self._register_transform(ext)
+        elif isinstance(ext, ViewExtension):
+            self._register_view(ext)
+        else:
+            raise ValidationError(f"Unsupported extension class: {type(ext)!r}")
+
+        self._extensions[ext.name] = ext
+
+    def _register_source(self, ext: SourceExtension) -> None:
+        if len(ext.inputs) != 1 or not ext.inputs[0].startswith("source:"):
+            raise ValidationError(f"SourceExtension {ext.name!r} input must be 'source:<name>'")
+        src = ext.inputs[0].removeprefix("source:")
+        if not SOURCE_RE.match(src):
+            raise ValidationError(f"Invalid source name {src!r} in {ext.name!r}")
+        if ext.output != f"L0:{src}":
+            raise ValidationError(
+                f"SourceExtension {ext.name!r} output must be 'L0:{src}', got {ext.output!r}"
+            )
+        if src in self._sources:
+            raise ValidationError(f"Source {src!r} already registered by {self._sources[src].name!r}")
+        self._sources[src] = ext
+
+    def _register_transform(self, ext: TransformExtension) -> None:
+        if len(ext.inputs) != 1 or not ext.inputs[0].startswith("L0:"):
+            raise ValidationError(f"TransformExtension {ext.name!r} input must be 'L0:<source>'")
+        src = ext.inputs[0].removeprefix("L0:")
+        if not SOURCE_RE.match(src):
+            raise ValidationError(f"Invalid L0 source {src!r} in {ext.name!r}")
+        if ext.output != "L1":
+            raise ValidationError(f"TransformExtension {ext.name!r} output must be 'L1'")
+        self._transforms_by_source.setdefault(src, []).append(ext)
+
+    def _register_view(self, ext: ViewExtension) -> None:
+        if not ext.output.startswith("View:"):
+            raise ValidationError(f"ViewExtension {ext.name!r} output must be 'View:<name>'")
+        view_name = ext.output.removeprefix("View:")
+        if not SOURCE_RE.match(view_name):
+            raise ValidationError(f"Invalid view name {view_name!r} in {ext.name!r}")
+        if view_name in self._views:
+            raise ValidationError(f"View {view_name!r} already registered")
+
+        for inp in ext.inputs:
+            if inp == "L1":
+                continue
+            if inp.startswith("L1:"):
+                ptype = inp.removeprefix("L1:")
+                if ptype not in VALID_PRIMITIVE_TYPES:
+                    raise ValidationError(f"Unknown primitive filter {inp!r} in {ext.name!r}")
+                continue
+            if inp.startswith("View:"):
+                dep = inp.removeprefix("View:")
+                if dep == view_name or not SOURCE_RE.match(dep):
+                    raise ValidationError(f"Invalid upstream view dependency {inp!r} in {ext.name!r}")
+                continue
+            raise ValidationError(f"Unsupported ViewExtension input {inp!r} in {ext.name!r}")
+
+        # Verify acyclicity before committing registration
+        candidate_views = dict(self._views)
+        candidate_views[view_name] = ext
+        self._sort_views(candidate_views)
+
+        declared = ext.declared_tools()
+        for tool_name in declared:
+            if tool_name in RESERVED_INGESTION_TOOLS:
+                raise ValidationError(f"View tool {tool_name!r} collides with standard ingestion tool")
+            if tool_name in self._tools:
+                owner, _ = self._tools[tool_name]
+                raise ValidationError(f"Tool {tool_name!r} already registered by View:{owner}")
+
+        self._views[view_name] = ext
+        for tool_name, fn in declared.items():
+            self._tools[tool_name] = (view_name, fn)
+
+    @staticmethod
+    def _sort_views(views: Mapping[str, ViewExtension]) -> list[tuple[str, ViewExtension]]:
+        """Topologically sort ViewExtensions by View:* dependencies."""
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        ordered: list[tuple[str, ViewExtension]] = []
+
+        def dfs(name: str) -> None:
+            if name in visited:
+                return
+            if name in visiting:
+                raise ValidationError(f"Cycle detected in View dependencies involving View:{name}")
+            visiting.add(name)
+            ext = views[name]
+            for inp in ext.inputs:
+                if inp.startswith("View:"):
+                    dep = inp.removeprefix("View:")
+                    if dep in views:
+                        dfs(dep)
+            visiting.remove(name)
+            visited.add(name)
+            ordered.append((name, ext))
+
+        for vname in sorted(views.keys()):
+            dfs(vname)
+        return ordered
+
+    # --- Scoped Context Factories ---
+
+    def _make_source_ctx(
+        self,
+        source: str,
+        data: dict[str, Any],
+        on_transition: Callable[[str], None] | None = None,
+    ) -> SourceContext:
+        return SourceContext(
+            source=source,
+            store=self.store,
+            credentials=self.credentials.get_for_source(source),
+            data=data,
+            on_transition=on_transition,
+        )
+
+    def _make_transform_ctx(self, source: str, ext: TransformExtension) -> TransformContext:
+        return TransformContext(
+            source=source,
+            extension_name=ext.name,
+            extension_version=ext.version,
+            store=self.store,
+        )
+
+    def _make_view_ctx(self, view_name: str, ext: ViewExtension, *, reset: bool = False) -> ViewContext:
+        upstream_dirs: dict[str, Path] = {}
+        allowed_types: set[PrimitiveType] | None = set()
+        reads_all_l1 = False
+
+        for inp in ext.inputs:
+            if inp == "L1":
+                reads_all_l1 = True
+            elif inp.startswith("L1:"):
+                allowed_types.add(inp.removeprefix("L1:"))  # type: ignore[arg-type]
+            elif inp.startswith("View:"):
+                dep = inp.removeprefix("View:")
+                if dep not in self._views:
+                    raise ValidationError(
+                        f"View:{view_name} requires upstream View:{dep}, which is not registered"
+                    )
+                upstream_dirs[dep] = self.store.view_dir(dep, reset=False)
+
+        if reads_all_l1:
+            allowed_types = None
+        elif not allowed_types:
+            allowed_types = set()
+
+        return ViewContext(
+            view_name=view_name,
+            view_dir=self.store.view_dir(view_name, reset=reset),
+            upstream_view_dirs=upstream_dirs,
+            allowed_primitive_types=allowed_types,
+            store=self.store,
+            blob_resolver=self.resolve_blob,
+        )
+
+    # --- Blob Delegation ---
+
+    def resolve_blob(self, ref: str) -> tuple[bytes, str]:
+        """Resolve an L0 reference (with optional #inner_path) to (bytes, mime_type)."""
+        base_ref, _, inner = ref.partition("#")
+        inner_path = inner or None
+        record = self.store.get_l0(base_ref)
+        if record is None:
+            raise ValidationError(f"Unknown L0 reference: {base_ref!r}")
+        source_ext = self._sources.get(record.source)
+        if source_ext is None:
+            blob_path = self.store.l0_blob_path(record)
+            if blob_path is not None and inner_path is None:
+                return blob_path.read_bytes(), record.mime_type or "application/octet-stream"
+            raise ValidationError(f"No SourceExtension registered for {record.source!r} to read {ref!r}")
+
+        ctx = self._make_source_ctx(record.source, data={})
+        return source_ext.read_blob(ctx, record, inner_path)
+
+    # --- Persisted State Machine & Ingestion Tools (ADR-0004) ---
+
+    def _require_source(self, source: str) -> SourceExtension:
+        ext = self._sources.get(source)
+        if ext is None:
+            raise ValidationError(f"Unknown ingestion source: {source!r}")
+        return ext
+
+    def _ensure_source_row(self, source: str, ext: SourceExtension) -> SourceStateRow:
+        row = self.store.get_source_state(source)
+        if row is not None:
+            return row
+        data: dict[str, Any] = {}
+        ctx = self._make_source_ctx(source, data)
+        view = ext.describe_state(ext.initial_state, data, ctx)
+        row = SourceStateRow(
+            source=source,
+            extension_name=ext.name,
+            extension_version=ext.version,
+            state=ext.initial_state,
+            category=view.category,
+            data=data,
+        )
+        self.store.save_source_state(row)
+        return row
+
+    def _failure_actions(self, ext: SourceExtension, row: SourceStateRow) -> list[ActionSpec]:
+        actions: list[ActionSpec] = []
+        if row.error_stage and row.error_stage != ext.name and self.store.count_l0(row.source) > 0:
+            actions.append(
+                ActionSpec(
+                    name="retry_downstream",
+                    description="Rerun L0 -> L1 and View transforms without re-importing L0",
+                )
+            )
+        actions.append(
+            ActionSpec(
+                name="resume",
+                description=f"Return to step {row.failed_from_state or ext.initial_state!r} preserving saved progress",
+            )
+        )
+        actions.append(
+            ActionSpec(
+                name="reset",
+                description=f"Clear step progress and restart from {ext.initial_state!r}",
+            )
+        )
+        return actions
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for source in sorted(self._sources.keys()):
+            st = self.status(source)
+            transforms = self._transforms_by_source.get(source, [])
+            pipeline = [
+                {"name": self._sources[source].name, "version": self._sources[source].version},
+                *[{"name": t.name, "version": t.version} for t in transforms],
+            ]
+            result.append(
+                {
+                    "source": source,
+                    "state": st["state"],
+                    "category": st["category"],
+                    "progress": st["progress"],
+                    "l0_count": self.store.count_l0(source),
+                    "l1_count": self.store.count_l1(source),
+                    "pipeline": pipeline,
+                }
+            )
+        return result
+
+    def status(self, source: str) -> dict[str, Any]:
+        ext = self._require_source(source)
+        row = self._ensure_source_row(source, ext)
+        if row.category == "failed":
+            actions = self._failure_actions(ext, row)
+            return {
+                "source": source,
+                "state": "failed",
+                "category": "failed",
+                "progress": "failed",
+                "failed_from_state": row.failed_from_state,
+                "error_stage": row.error_stage,
+                "error_version": row.error_version,
+                "error_reason": row.error_reason,
+                "hint": (
+                    f"Failed at {row.error_stage}@{row.error_version}: {row.error_reason}. "
+                    "Call inspect for sanitized samples, or call act with resume / retry_downstream / reset."
+                ),
+                "data": row.data,
+                "actions": [a.to_dict() for a in actions],
+            }
+
+        ctx = self._make_source_ctx(source, dict(row.data))
+        view = ext.describe_state(row.state, row.data, ctx)
+        if view.category != row.category:
+            row.category = view.category
+            self.store.save_source_state(row)
+        return {
+            "source": source,
+            "state": row.state,
+            "category": view.category,
+            "progress": view.progress,
+            "hint": view.hint,
+            "data": row.data,
+            "actions": [a.to_dict() for a in view.actions],
+        }
+
+    def act(self, source: str, action: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        ext = self._require_source(source)
+        row = self._ensure_source_row(source, ext)
+        clean_params = dict(params or {})
+
+        if row.category == "failed":
+            allowed = {a.name for a in self._failure_actions(ext, row)}
+            if action not in allowed:
+                raise ValidationError(
+                    f"Source {source!r} is in 'failed' category; allowed recovery actions: {sorted(allowed)}"
+                )
+            if action == "reset":
+                row.state = ext.initial_state
+                row.data = {}
+                ctx = self._make_source_ctx(source, row.data)
+                row.category = ext.describe_state(row.state, row.data, ctx).category
+                self._clear_failure(row)
+                self.store.save_source_state(row)
+                return self.status(source)
+
+            if action == "resume":
+                target = row.failed_from_state or ext.initial_state
+                ctx = self._make_source_ctx(source, dict(row.data))
+                view = ext.describe_state(target, row.data, ctx)
+                row.state = target
+                row.category = view.category
+                self._clear_failure(row)
+                self.store.save_source_state(row)
+                return self.status(source)
+
+            if action == "retry_downstream":
+                target = row.failed_from_state or row.state
+                ctx = self._make_source_ctx(source, dict(row.data))
+                view = ext.describe_state(target, row.data, ctx)
+                row.state = target
+                row.category = view.category
+                self._clear_failure(row)
+                self.store.save_source_state(row)
+                return self._cascade_from_source(source, ext, row)
+
+        pre_state = row.state
+        work_data = dict(row.data)
+
+        def persist_intermediate(intermediate_state: str) -> None:
+            tmp_ctx = self._make_source_ctx(source, work_data)
+            inter_view = ext.describe_state(intermediate_state, work_data, tmp_ctx)
+            row.state = intermediate_state
+            row.category = inter_view.category
+            row.data = dict(work_data)
+            self.store.save_source_state(row)
+
+        ctx = self._make_source_ctx(source, work_data, on_transition=persist_intermediate)
+        current_view = ext.describe_state(pre_state, work_data, ctx)
+        allowed_actions = {a.name for a in current_view.actions}
+        if action not in allowed_actions:
+            raise ValidationError(
+                f"Action {action!r} is not allowed in state {pre_state!r}; allowed: {sorted(allowed_actions)}"
+            )
+
+        try:
+            next_state = ext.act(ctx, pre_state, action, clean_params)
+            next_view = ext.describe_state(next_state, ctx.data, ctx)
+        except Exception as exc:
+            self._record_failure(
+                row,
+                failed_from_state=pre_state,
+                data=ctx.data,
+                stage_ext=ext,
+                exc=exc,
+            )
+            return self.status(source)
+
+        row.state = next_state
+        row.category = next_view.category
+        row.data = dict(ctx.data)
+        row.extension_name = ext.name
+        row.extension_version = ext.version
+        self._clear_failure(row)
+        self.store.save_source_state(row)
+        self.store.record_extension_run(ext.name, ext.version)
+
+        if ctx.wrote_l0:
+            return self._cascade_from_source(source, ext, row)
+        return self.status(source)
+
+    def _cascade_from_source(
+        self,
+        source: str,
+        source_ext: SourceExtension,
+        row: SourceStateRow,
+    ) -> dict[str, Any]:
+        transforms = self._transforms_by_source.get(source, [])
+        for t_ext in transforms:
+            try:
+                prev_ver = self.store.get_extension_version(t_ext.name)
+                if prev_ver is not None and prev_ver != t_ext.version:
+                    self.store.delete_l1_by_extension(t_ext.name)
+                t_ctx = self._make_transform_ctx(source, t_ext)
+                t_ext.run(t_ctx)
+                self.store.record_extension_run(t_ext.name, t_ext.version)
+            except Exception as exc:
+                self._record_failure(
+                    row,
+                    failed_from_state=row.state,
+                    data=row.data,
+                    stage_ext=t_ext,
+                    exc=exc,
+                )
+                return self.status(source)
+
+        for view_name, v_ext in self._sort_views(self._views):
+            try:
+                v_ctx = self._make_view_ctx(view_name, v_ext, reset=True)
+                v_ext.run(v_ctx)
+                self.store.record_extension_run(v_ext.name, v_ext.version)
+            except Exception as exc:
+                self._record_failure(
+                    row,
+                    failed_from_state=row.state,
+                    data=row.data,
+                    stage_ext=v_ext,
+                    exc=exc,
+                )
+                return self.status(source)
+
+        return self.status(source)
+
+    def _record_failure(
+        self,
+        row: SourceStateRow,
+        *,
+        failed_from_state: str,
+        data: dict[str, Any],
+        stage_ext: BaseExtension,
+        exc: Exception,
+    ) -> None:
+        row.category = "failed"
+        row.state = "failed"
+        row.failed_from_state = failed_from_state
+        row.data = dict(data)
+        row.error_stage = stage_ext.name
+        row.error_version = stage_ext.version
+        if isinstance(exc, IngestionError):
+            row.error_reason = exc.reason
+            row.error_sample = exc.sample
+        else:
+            row.error_reason = f"{type(exc).__name__}: {exc}"
+            row.error_sample = None
+        self.store.save_source_state(row)
+
+    @staticmethod
+    def _clear_failure(row: SourceStateRow) -> None:
+        row.failed_from_state = None
+        row.error_stage = None
+        row.error_version = None
+        row.error_reason = None
+        row.error_sample = None
+
+    def inspect(self, source: str) -> dict[str, Any]:
+        ext = self._require_source(source)
+        row = self._ensure_source_row(source, ext)
+        recent_l0 = [
+            {
+                "ref": r.ref,
+                "captured_at": r.captured_at,
+                "filename": r.filename,
+                "mime_type": r.mime_type,
+                "size_bytes": r.size_bytes,
+            }
+            for r in self.store.list_l0(source)[-3:]
+        ]
+        return {
+            "source": source,
+            "state": row.state,
+            "category": row.category,
+            "failed_from_state": row.failed_from_state,
+            "failure": (
+                {
+                    "extension": row.error_stage,
+                    "version": row.error_version,
+                    "reason": row.error_reason,
+                    "sample": row.error_sample,
+                }
+                if row.error_reason
+                else None
+            ),
+            "l0_recent": recent_l0,
+            "l1_counts": self.store.count_l1_by_type(source),
+        }
+
+    # --- Selective Recomputation (ADR-0003, ADR-0006) ---
+
+    def recompute(self, *, force: bool = False) -> dict[str, list[str]]:
+        """Re-execute transforms and views whose version changed (or all when force=True)."""
+        reran_transforms: list[str] = []
+        reran_views: list[str] = []
+
+        for source, transforms in sorted(self._transforms_by_source.items()):
+            if self.store.count_l0(source) == 0:
+                continue
+            for t_ext in transforms:
+                recorded = self.store.get_extension_version(t_ext.name)
+                if force or recorded != t_ext.version:
+                    self.store.delete_l1_by_extension(t_ext.name)
+                    t_ext.run(self._make_transform_ctx(source, t_ext))
+                    self.store.record_extension_run(t_ext.name, t_ext.version)
+                    reran_transforms.append(f"{t_ext.name}@{t_ext.version}")
+
+        rebuilt_view_names: set[str] = set()
+        for view_name, v_ext in self._sort_views(self._views):
+            recorded = self.store.get_extension_version(v_ext.name)
+            reads_l1 = any(i == "L1" or i.startswith("L1:") for i in v_ext.inputs)
+            upstream_rebuilt = any(
+                i.startswith("View:") and i.removeprefix("View:") in rebuilt_view_names
+                for i in v_ext.inputs
+            )
+            needs_rebuild = (
+                force
+                or recorded != v_ext.version
+                or (bool(reran_transforms) and reads_l1)
+                or upstream_rebuilt
+            )
+            if needs_rebuild:
+                v_ctx = self._make_view_ctx(view_name, v_ext, reset=True)
+                v_ext.run(v_ctx)
+                self.store.record_extension_run(v_ext.name, v_ext.version)
+                rebuilt_view_names.add(view_name)
+                reran_views.append(f"{v_ext.name}@{v_ext.version}")
+
+        return {
+            "transforms": reran_transforms,
+            "views": reran_views,
+        }
+
+    # --- Consumption Tool Routing (ADR-0005, ADR-0006) ---
+
+    def list_tools(self) -> list[dict[str, str]]:
+        return [
+            {"tool": name, "view": f"View:{view_name}"}
+            for name, (view_name, _) in sorted(self._tools.items())
+        ]
+
+    def call_tool(self, tool_name: str, **kwargs: Any) -> Any:
+        if tool_name not in self._tools:
+            raise ValidationError(f"Unknown consumption tool: {tool_name!r}")
+        # Ensure any view whose version changed or has not yet materialized is ready
+        self.recompute(force=False)
+        view_name, fn = self._tools[tool_name]
+        v_ext = self._views[view_name]
+        v_ctx = self._make_view_ctx(view_name, v_ext, reset=False)
+        return fn(v_ctx, **kwargs)

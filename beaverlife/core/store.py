@@ -1,0 +1,569 @@
+"""SQLite and filesystem persistence for L0, L1, extension runs, and View directories."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+import hashlib
+import json
+import mimetypes
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+from typing import Any
+
+from beaverlife.core.models import (
+    L0Record,
+    Message,
+    Primitive,
+    PrimitiveType,
+    SOURCE_RE,
+    VALID_PRIMITIVE_TYPES,
+    ValidationError,
+    primitive_from_row,
+    primitive_payload,
+    utc_now_iso,
+)
+
+
+@dataclass(slots=True)
+class SourceStateRow:
+    source: str
+    extension_name: str
+    extension_version: str
+    state: str
+    category: str
+    data: dict[str, Any]
+    failed_from_state: str | None = None
+    error_stage: str | None = None
+    error_version: str | None = None
+    error_reason: str | None = None
+    error_sample: dict[str, Any] | None = None
+    updated_at: str = ""
+
+
+class Store:
+    """Unified L0 + L1 persistence and isolated View directory allocator (ADR-0002, ADR-0006)."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home.expanduser().resolve()
+        self.l0_blobs_dir = self.home / "l0" / "blobs"
+        self.views_root = self.home / "views"
+        self.cache_blobs_dir = self.home / "cache" / "blobs"
+        self.db_path = self.home / "core.db"
+
+        self.l0_blobs_dir.mkdir(parents=True, exist_ok=True)
+        self.views_root.mkdir(parents=True, exist_ok=True)
+        self.cache_blobs_dir.mkdir(parents=True, exist_ok=True)
+
+        self._conn = sqlite3.connect(self.db_path)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._init_schema()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def _init_schema(self) -> None:
+        with self._conn:
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS l0_records (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ref TEXT NOT NULL UNIQUE,
+                    source TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    blob_relpath TEXT,
+                    external_uri TEXT,
+                    filename TEXT,
+                    mime_type TEXT,
+                    size_bytes INTEGER,
+                    metadata_json TEXT NOT NULL,
+                    UNIQUE(source, fingerprint)
+                );
+                CREATE INDEX IF NOT EXISTS idx_l0_source ON l0_records(source, seq);
+
+                CREATE TABLE IF NOT EXISTS l1_primitives (
+                    id TEXT PRIMARY KEY,
+                    type TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    time TEXT,
+                    thread TEXT,
+                    payload_json TEXT NOT NULL,
+                    provenance_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    extension_name TEXT NOT NULL,
+                    extension_version TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_l1_source ON l1_primitives(source);
+                CREATE INDEX IF NOT EXISTS idx_l1_type ON l1_primitives(type);
+                CREATE INDEX IF NOT EXISTS idx_l1_time ON l1_primitives(time);
+                CREATE INDEX IF NOT EXISTS idx_l1_thread ON l1_primitives(source, thread, time);
+                CREATE INDEX IF NOT EXISTS idx_l1_ext ON l1_primitives(extension_name, extension_version);
+
+                CREATE TABLE IF NOT EXISTS extension_runs (
+                    extension_name TEXT PRIMARY KEY,
+                    version TEXT NOT NULL,
+                    last_run_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS source_states (
+                    source TEXT PRIMARY KEY,
+                    extension_name TEXT NOT NULL,
+                    extension_version TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    failed_from_state TEXT,
+                    error_stage TEXT,
+                    error_version TEXT,
+                    error_reason TEXT,
+                    error_sample_json TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+
+    # --- L0 Raw (append-only) ---
+
+    def _row_to_l0(self, row: sqlite3.Row) -> L0Record:
+        return L0Record(
+            ref=row["ref"],
+            source=row["source"],
+            captured_at=row["captured_at"],
+            fingerprint=row["fingerprint"],
+            blob_relpath=row["blob_relpath"],
+            external_uri=row["external_uri"],
+            filename=row["filename"],
+            mime_type=row["mime_type"],
+            size_bytes=row["size_bytes"],
+            metadata=json.loads(row["metadata_json"]),
+        )
+
+    def get_l0_by_fingerprint(self, source: str, fingerprint: str) -> L0Record | None:
+        row = self._conn.execute(
+            "SELECT * FROM l0_records WHERE source = ? AND fingerprint = ?",
+            (source, fingerprint),
+        ).fetchone()
+        return self._row_to_l0(row) if row else None
+
+    def get_l0(self, ref: str) -> L0Record | None:
+        row = self._conn.execute("SELECT * FROM l0_records WHERE ref = ?", (ref,)).fetchone()
+        return self._row_to_l0(row) if row else None
+
+    def list_l0(self, source: str | None = None) -> list[L0Record]:
+        if source is not None:
+            rows = self._conn.execute(
+                "SELECT * FROM l0_records WHERE source = ? ORDER BY seq ASC",
+                (source,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute("SELECT * FROM l0_records ORDER BY seq ASC").fetchall()
+        return [self._row_to_l0(r) for r in rows]
+
+    def count_l0(self, source: str | None = None) -> int:
+        if source is not None:
+            row = self._conn.execute("SELECT COUNT(*) FROM l0_records WHERE source = ?", (source,)).fetchone()
+        else:
+            row = self._conn.execute("SELECT COUNT(*) FROM l0_records").fetchone()
+        return int(row[0])
+
+    def l0_blob_path(self, record: L0Record) -> Path | None:
+        if not record.blob_relpath:
+            return None
+        return self.l0_blobs_dir / record.blob_relpath
+
+    def _make_unique_l0_ref(self, source: str, fingerprint: str) -> str:
+        for width in (16, 24, 32, 64):
+            candidate = f"l0:{source}:{fingerprint[:width]}"
+            existing = self.get_l0(candidate)
+            if existing is None or existing.fingerprint == fingerprint:
+                return candidate
+        raise ValidationError("Unable to allocate unique L0 ref")
+
+    def put_l0_file(
+        self,
+        source: str,
+        file_path: Path | str,
+        *,
+        mime_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[L0Record, bool]:
+        path = Path(file_path).expanduser().resolve()
+        if not path.is_file():
+            raise ValidationError(f"L0 input file does not exist: {path}")
+
+        with path.open("rb") as handle:
+            fingerprint = hashlib.file_digest(handle, "sha256").hexdigest()
+
+        existing = self.get_l0_by_fingerprint(source, fingerprint)
+        if existing is not None:
+            return existing, False
+
+        relpath = f"{fingerprint[:2]}/{fingerprint}"
+        dest = self.l0_blobs_dir / relpath
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".blob-", suffix=".tmp")
+            os.close(fd)
+            try:
+                shutil.copyfile(path, tmp_name)
+                os.replace(tmp_name, dest)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+                raise
+
+        guessed_mime = mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        record = L0Record(
+            ref=self._make_unique_l0_ref(source, fingerprint),
+            source=source,
+            captured_at=utc_now_iso(),
+            fingerprint=fingerprint,
+            blob_relpath=relpath,
+            filename=path.name,
+            mime_type=guessed_mime,
+            size_bytes=dest.stat().st_size,
+            metadata=dict(metadata or {}),
+        )
+        self._insert_l0(record)
+        return record, True
+
+    def put_l0_bytes(
+        self,
+        source: str,
+        data: bytes,
+        *,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[L0Record, bool]:
+        fingerprint = hashlib.sha256(data).hexdigest()
+        existing = self.get_l0_by_fingerprint(source, fingerprint)
+        if existing is not None:
+            return existing, False
+
+        relpath = f"{fingerprint[:2]}/{fingerprint}"
+        dest = self.l0_blobs_dir / relpath
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            dest.write_bytes(data)
+
+        guessed_mime = mime_type or (mimetypes.guess_type(filename)[0] if filename else None) or "application/octet-stream"
+        record = L0Record(
+            ref=self._make_unique_l0_ref(source, fingerprint),
+            source=source,
+            captured_at=utc_now_iso(),
+            fingerprint=fingerprint,
+            blob_relpath=relpath,
+            filename=filename,
+            mime_type=guessed_mime,
+            size_bytes=len(data),
+            metadata=dict(metadata or {}),
+        )
+        self._insert_l0(record)
+        return record, True
+
+    def put_l0_external(
+        self,
+        source: str,
+        external_uri: str,
+        fingerprint: str,
+        *,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        size_bytes: int | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[L0Record, bool]:
+        existing = self.get_l0_by_fingerprint(source, fingerprint)
+        if existing is not None:
+            return existing, False
+
+        record = L0Record(
+            ref=self._make_unique_l0_ref(source, fingerprint),
+            source=source,
+            captured_at=utc_now_iso(),
+            fingerprint=fingerprint,
+            external_uri=external_uri,
+            filename=filename,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            metadata=dict(metadata or {}),
+        )
+        self._insert_l0(record)
+        return record, True
+
+    def _insert_l0(self, record: L0Record) -> None:
+        record.validate()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO l0_records (
+                    ref, source, captured_at, fingerprint, blob_relpath,
+                    external_uri, filename, mime_type, size_bytes, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.ref,
+                    record.source,
+                    record.captured_at,
+                    record.fingerprint,
+                    record.blob_relpath,
+                    record.external_uri,
+                    record.filename,
+                    record.mime_type,
+                    record.size_bytes,
+                    json.dumps(record.metadata, ensure_ascii=False),
+                ),
+            )
+
+    # --- L1 Normalized (deterministic upsert + rebuildable) ---
+
+    def _row_to_l1(self, row: sqlite3.Row) -> Primitive:
+        return primitive_from_row(
+            id=row["id"],
+            type_name=row["type"],
+            source=row["source"],
+            time=row["time"],
+            payload=json.loads(row["payload_json"]),
+            provenance_refs=json.loads(row["provenance_json"]),
+            metadata=json.loads(row["metadata_json"]),
+        )
+
+    def put_l1(self, item: Primitive, *, extension_name: str, extension_version: str) -> None:
+        item.validate()
+        existing_row = self._conn.execute(
+            "SELECT provenance_json FROM l1_primitives WHERE id = ?",
+            (item.id,),
+        ).fetchone()
+        merged_refs: list[str] = []
+        if existing_row is not None:
+            for ref in json.loads(existing_row["provenance_json"]):
+                if ref not in merged_refs:
+                    merged_refs.append(ref)
+        for ref in item.provenance_refs:
+            if ref not in merged_refs:
+                merged_refs.append(ref)
+
+        thread = item.thread if isinstance(item, Message) else None
+        payload_json = json.dumps(primitive_payload(item), ensure_ascii=False)
+        prov_json = json.dumps(merged_refs, ensure_ascii=False)
+        meta_json = json.dumps(item.metadata, ensure_ascii=False)
+        now = utc_now_iso()
+
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO l1_primitives (
+                    id, type, source, time, thread, payload_json, provenance_json,
+                    metadata_json, extension_name, extension_version, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    type = excluded.type,
+                    source = excluded.source,
+                    time = excluded.time,
+                    thread = excluded.thread,
+                    payload_json = excluded.payload_json,
+                    provenance_json = excluded.provenance_json,
+                    metadata_json = excluded.metadata_json,
+                    extension_name = excluded.extension_name,
+                    extension_version = excluded.extension_version,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    item.id,
+                    item.type,
+                    item.source,
+                    item.time,
+                    thread,
+                    payload_json,
+                    prov_json,
+                    meta_json,
+                    extension_name,
+                    extension_version,
+                    now,
+                ),
+            )
+
+    def get_l1(self, id: str) -> Primitive | None:
+        row = self._conn.execute("SELECT * FROM l1_primitives WHERE id = ?", (id,)).fetchone()
+        return self._row_to_l1(row) if row else None
+
+    def iter_l1(
+        self,
+        *,
+        type_filter: PrimitiveType | None = None,
+        source: str | None = None,
+    ) -> Iterator[Primitive]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if type_filter is not None:
+            if type_filter not in VALID_PRIMITIVE_TYPES:
+                raise ValidationError(f"Invalid primitive type filter: {type_filter!r}")
+            clauses.append("type = ?")
+            params.append(type_filter)
+        if source is not None:
+            clauses.append("source = ?")
+            params.append(source)
+        sql = "SELECT * FROM l1_primitives"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY COALESCE(time, ''), id"
+        cursor = self._conn.execute(sql, params)
+        for row in cursor:
+            yield self._row_to_l1(row)
+
+    def list_thread_messages(self, source: str, thread: str) -> list[Message]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM l1_primitives
+            WHERE type = 'Message' AND source = ? AND thread = ?
+            ORDER BY time ASC, id ASC
+            """,
+            (source, thread),
+        ).fetchall()
+        return [self._row_to_l1(r) for r in rows]  # type: ignore[misc]
+
+    def count_l1(self, source: str | None = None) -> int:
+        if source is not None:
+            row = self._conn.execute("SELECT COUNT(*) FROM l1_primitives WHERE source = ?", (source,)).fetchone()
+        else:
+            row = self._conn.execute("SELECT COUNT(*) FROM l1_primitives").fetchone()
+        return int(row[0])
+
+    def count_l1_by_type(self, source: str | None = None) -> dict[str, int]:
+        if source is not None:
+            rows = self._conn.execute(
+                "SELECT type, COUNT(*) AS cnt FROM l1_primitives WHERE source = ? GROUP BY type",
+                (source,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT type, COUNT(*) AS cnt FROM l1_primitives GROUP BY type"
+            ).fetchall()
+        return {str(r["type"]): int(r["cnt"]) for r in rows}
+
+    def delete_l1_by_extension(self, extension_name: str) -> int:
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM l1_primitives WHERE extension_name = ?",
+                (extension_name,),
+            )
+            return cur.rowcount
+
+    # --- View directories & binary cache ---
+
+    def view_dir(self, view_name: str, *, reset: bool = False) -> Path:
+        if not SOURCE_RE.match(view_name):
+            raise ValidationError(f"Invalid view name: {view_name!r}")
+        target = self.views_root / view_name
+        if reset and target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def cache_blob(
+        self,
+        data: bytes,
+        *,
+        mime_type: str | None = None,
+        hint_name: str | None = None,
+    ) -> Path:
+        digest = hashlib.sha256(data).hexdigest()[:24]
+        ext = ""
+        if hint_name:
+            ext = Path(hint_name).suffix
+        if not ext and mime_type:
+            ext = mimetypes.guess_extension(mime_type) or ""
+        out = self.cache_blobs_dir / f"{digest}{ext}"
+        if not out.exists():
+            out.write_bytes(data)
+        return out
+
+    # --- Extension runs & Source state persistence ---
+
+    def get_extension_version(self, extension_name: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT version FROM extension_runs WHERE extension_name = ?",
+            (extension_name,),
+        ).fetchone()
+        return str(row["version"]) if row else None
+
+    def record_extension_run(self, extension_name: str, version: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO extension_runs (extension_name, version, last_run_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(extension_name) DO UPDATE SET
+                    version = excluded.version,
+                    last_run_at = excluded.last_run_at
+                """,
+                (extension_name, version, utc_now_iso()),
+            )
+
+    def get_source_state(self, source: str) -> SourceStateRow | None:
+        row = self._conn.execute(
+            "SELECT * FROM source_states WHERE source = ?",
+            (source,),
+        ).fetchone()
+        if row is None:
+            return None
+        return SourceStateRow(
+            source=row["source"],
+            extension_name=row["extension_name"],
+            extension_version=row["extension_version"],
+            state=row["state"],
+            category=row["category"],
+            data=json.loads(row["data_json"]),
+            failed_from_state=row["failed_from_state"],
+            error_stage=row["error_stage"],
+            error_version=row["error_version"],
+            error_reason=row["error_reason"],
+            error_sample=json.loads(row["error_sample_json"]) if row["error_sample_json"] else None,
+            updated_at=row["updated_at"],
+        )
+
+    def save_source_state(self, row: SourceStateRow) -> None:
+        row.updated_at = utc_now_iso()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO source_states (
+                    source, extension_name, extension_version, state, category, data_json,
+                    failed_from_state, error_stage, error_version, error_reason,
+                    error_sample_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source) DO UPDATE SET
+                    extension_name = excluded.extension_name,
+                    extension_version = excluded.extension_version,
+                    state = excluded.state,
+                    category = excluded.category,
+                    data_json = excluded.data_json,
+                    failed_from_state = excluded.failed_from_state,
+                    error_stage = excluded.error_stage,
+                    error_version = excluded.error_version,
+                    error_reason = excluded.error_reason,
+                    error_sample_json = excluded.error_sample_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    row.source,
+                    row.extension_name,
+                    row.extension_version,
+                    row.state,
+                    row.category,
+                    json.dumps(row.data, ensure_ascii=False),
+                    row.failed_from_state,
+                    row.error_stage,
+                    row.error_version,
+                    row.error_reason,
+                    json.dumps(row.error_sample, ensure_ascii=False) if row.error_sample is not None else None,
+                    row.updated_at,
+                ),
+            )

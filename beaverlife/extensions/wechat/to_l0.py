@@ -1,0 +1,423 @@
+"""WeChat source -> L0 extension with persisted multi-step iPhone backup & zip state machine."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import mimetypes
+from pathlib import Path, PurePosixPath
+import plistlib
+import sqlite3
+from typing import Any
+from urllib.parse import quote
+import zipfile
+
+from beaverlife.core.extension import (
+    ActionSpec,
+    IngestionError,
+    SourceContext,
+    SourceExtension,
+    StateView,
+)
+from beaverlife.core.models import L0Record
+
+
+def default_ios_backup_root() -> Path:
+    return Path.home() / "Library" / "Application Support" / "MobileSync" / "Backup"
+
+
+@dataclass(slots=True)
+class BackupInfo:
+    backup_path: str
+    device_name: str
+    ios_version: str
+    backup_time: str
+    wechat_files: int
+    message_dbs: int
+
+
+def _is_backup_folder(path: Path) -> bool:
+    return any((path / name).is_file() for name in ("Manifest.plist", "Info.plist", "Status.plist"))
+
+
+def _read_plist(path: Path) -> dict[str, Any]:
+    with path.open("rb") as handle:
+        loaded = plistlib.load(handle)
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def inspect_ios_wechat_backup(backup_dir: str | None = None) -> BackupInfo:
+    """Verify an unencrypted macOS Finder/iTunes iPhone backup containing WeChat data."""
+    root = Path(backup_dir).expanduser().resolve() if backup_dir else default_ios_backup_root()
+    if not root.exists():
+        raise IngestionError(
+            f"Backup directory does not exist: {root}",
+            sample={"root_exists": False},
+        )
+
+    if root.is_dir() and _is_backup_folder(root):
+        target = root
+    else:
+        candidates = [p for p in root.iterdir() if p.is_dir() and _is_backup_folder(p)]
+        if not candidates:
+            raise IngestionError(
+                f"No iPhone backup folders found under {root}",
+                sample={"root_exists": True, "candidate_count": 0},
+            )
+        candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        target = candidates[0]
+
+    status_path = target / "Status.plist"
+    manifest_plist_path = target / "Manifest.plist"
+    manifest_db_path = target / "Manifest.db"
+    info_plist_path = target / "Info.plist"
+
+    snapshot_state: str | None = None
+    if status_path.is_file():
+        status_data = _read_plist(status_path)
+        raw_state = status_data.get("SnapshotState")
+        snapshot_state = str(raw_state) if raw_state is not None else None
+        if snapshot_state and snapshot_state != "finished":
+            raise IngestionError(
+                f"iPhone backup is incomplete (SnapshotState={snapshot_state!r}); wait for Finder backup to finish",
+                sample={
+                    "snapshot_state": snapshot_state,
+                    "has_manifest_plist": manifest_plist_path.is_file(),
+                },
+            )
+
+    if not manifest_plist_path.is_file():
+        raise IngestionError(
+            "iPhone backup is missing Manifest.plist (backup incomplete or corrupted)",
+            sample={
+                "snapshot_state": snapshot_state,
+                "has_status_plist": status_path.is_file(),
+                "has_manifest_plist": False,
+            },
+        )
+
+    manifest_data = _read_plist(manifest_plist_path)
+    if bool(manifest_data.get("IsEncrypted", False)):
+        raise IngestionError(
+            "iPhone backup is encrypted; create an unencrypted local backup in Finder, "
+            "or export a decrypted WeChat zip via an external exporter and call import_zip",
+            sample={
+                "is_encrypted": True,
+                "has_manifest_db": manifest_db_path.is_file(),
+            },
+        )
+
+    if not manifest_db_path.is_file():
+        raise IngestionError(
+            "iPhone backup is missing Manifest.db",
+            sample={"is_encrypted": False, "has_manifest_db": False},
+        )
+
+    ro_uri = f"file:{quote(str(manifest_db_path))}?mode=ro"
+    conn = sqlite3.connect(ro_uri, uri=True)
+    try:
+        wechat_files = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM Files WHERE domain LIKE '%com.tencent.xin%'"
+            ).fetchone()[0]
+        )
+        message_dbs = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM Files WHERE domain LIKE '%com.tencent.xin%' "
+                "AND relativePath LIKE '%/DB/message_%.sqlite'"
+            ).fetchone()[0]
+        )
+    except sqlite3.Error as exc:
+        raise IngestionError(
+            f"Unable to read Manifest.db Files table: {exc}",
+            sample={"sqlite_error": type(exc).__name__},
+        ) from exc
+    finally:
+        conn.close()
+
+    if wechat_files == 0:
+        raise IngestionError(
+            "iPhone backup does not contain WeChat app data (com.tencent.xin)",
+            sample={"wechat_files": 0, "message_dbs": 0},
+        )
+
+    device_name = "iPhone"
+    ios_version = "unknown"
+    backup_time = datetime.fromtimestamp(target.stat().st_mtime).isoformat(timespec="seconds")
+    if info_plist_path.is_file():
+        info_data = _read_plist(info_plist_path)
+        device_name = str(info_data.get("Device Name") or device_name)
+        ios_version = str(info_data.get("Product Version") or ios_version)
+        last_dt = info_data.get("Last Backup Date")
+        if isinstance(last_dt, datetime):
+            backup_time = last_dt.isoformat(timespec="seconds")
+
+    return BackupInfo(
+        backup_path=str(target),
+        device_name=device_name,
+        ios_version=ios_version,
+        backup_time=backup_time,
+        wechat_files=wechat_files,
+        message_dbs=message_dbs,
+    )
+
+
+def find_zip_member(zf: zipfile.ZipFile, target_names: tuple[str, ...]) -> tuple[str | None, str]:
+    """Locate a manifest file at archive root or under a single top-level directory.
+
+    Returns (member_name, prefix_with_trailing_slash_or_empty).
+    """
+    names = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/")]
+    name_set = set(names)
+    for target in target_names:
+        if target in name_set:
+            return target, ""
+
+    top_dirs = {PurePosixPath(n).parts[0] for n in names if len(PurePosixPath(n).parts) > 1}
+    if len(top_dirs) == 1:
+        top = next(iter(top_dirs))
+        for target in target_names:
+            candidate = f"{top}/{target}"
+            if candidate in name_set:
+                return candidate, f"{top}/"
+    return None, ""
+
+
+def validate_wechat_zip(zip_path: str | Path) -> dict[str, Any]:
+    """Validate exported WeChat zip archive structure before writing to append-only L0."""
+    path = Path(zip_path).expanduser().resolve()
+    if not path.is_file():
+        raise IngestionError(
+            f"Exported zip file not found: {path}",
+            sample={"file_exists": False},
+        )
+    if not zipfile.is_zipfile(path):
+        raise IngestionError(
+            f"File is not a valid ZIP archive: {path.name}",
+            sample={"file_exists": True, "is_zip": False, "suffix": path.suffix},
+        )
+
+    with zipfile.ZipFile(path, "r") as zf:
+        member, prefix = find_zip_member(zf, ("messages.json", "messages.jsonl"))
+        all_files = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/")]
+        if member is None:
+            preview = [PurePosixPath(n).name for n in all_files[:8]]
+            raise IngestionError(
+                "WeChat archive must contain messages.json or messages.jsonl",
+                sample={"entry_count": len(all_files), "sample_filenames": preview},
+            )
+
+        raw_bytes = zf.read(member)
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise IngestionError(
+                f"{member} is not valid UTF-8",
+                sample={"member": PurePosixPath(member).name, "encoding_error": True},
+            ) from exc
+
+        records: list[Any] = []
+        try:
+            if member.endswith(".jsonl"):
+                for line in text.splitlines():
+                    if line.strip():
+                        records.append(json.loads(line))
+                        if len(records) >= 5:
+                            break
+            else:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and isinstance(parsed.get("messages"), list):
+                    records = parsed["messages"][:5]
+                elif isinstance(parsed, list):
+                    records = parsed[:5]
+                else:
+                    raise IngestionError(
+                        "messages.json must be a JSON list or an object with a 'messages' list",
+                        sample={"top_level_type": type(parsed).__name__},
+                    )
+        except json.JSONDecodeError as exc:
+            raise IngestionError(
+                f"Invalid JSON in {PurePosixPath(member).name}: line {exc.lineno}",
+                sample={"member": PurePosixPath(member).name, "line": exc.lineno},
+            ) from exc
+
+        for idx, rec in enumerate(records):
+            if not isinstance(rec, dict):
+                raise IngestionError(
+                    f"Message entry #{idx} must be a JSON object",
+                    sample={"entry_index": idx, "entry_type": type(rec).__name__},
+                )
+            has_id = bool(rec.get("id") or rec.get("msg_id"))
+            has_time = bool(rec.get("time") or rec.get("timestamp"))
+            if not (has_id and has_time):
+                raise IngestionError(
+                    "Message entry is missing required 'id' (or 'msg_id') and 'time' (or 'timestamp') fields",
+                    sample={"entry_index": idx, "present_keys": sorted(str(k) for k in rec.keys())[:12]},
+                )
+
+        return {
+            "manifest_member": member,
+            "archive_prefix": prefix,
+            "entry_count": len(all_files),
+        }
+
+
+class WechatToL0(SourceExtension):
+    """Multi-step state machine guiding local iPhone backup -> WeChat zip export -> L0."""
+
+    name = "wechat -> L0"
+    input = "source:wechat"
+    output = "L0:wechat"
+    version = "0.1.0"
+    initial_state = "await_iphone_backup"
+
+    def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
+        match state:
+            case "await_iphone_backup":
+                return StateView(
+                    category="waiting",
+                    progress="1/3",
+                    hint=(
+                        "Guide the user to connect iPhone to Mac and create an unencrypted local backup in Finder "
+                        "(or provide a custom backup_dir on external SSD). Once complete, call check_backup. "
+                        "If the user already has an exported WeChat zip, call import_zip directly."
+                    ),
+                    actions=[
+                        ActionSpec(
+                            name="check_backup",
+                            description="Inspect macOS iPhone backup directory for unencrypted WeChat data",
+                            params={"backup_dir": "Optional path to MobileSync/Backup or specific device folder"},
+                        ),
+                        ActionSpec(
+                            name="import_zip",
+                            description="Directly import an already-exported WeChat zip archive",
+                            params={"zip_path": "Local path to exported WeChat zip containing messages.json"},
+                        ),
+                    ],
+                )
+            case "await_zip_export":
+                return StateView(
+                    category="waiting",
+                    progress="2/3",
+                    hint=(
+                        f"Verified unencrypted iPhone backup ({data.get('device_name', 'iPhone')}, "
+                        f"iOS {data.get('ios_version', '?')}, {data.get('backup_time', '?')}, "
+                        f"{data.get('wechat_files', 0)} WeChat files at {data.get('backup_path')}). "
+                        "Guide the user to export a WeChat archive zip (containing messages.json and media/) "
+                        "from that backup, then call import_zip."
+                    ),
+                    actions=[
+                        ActionSpec(
+                            name="import_zip",
+                            description="Validate and store the exported WeChat zip into L0",
+                            params={"zip_path": "Local path to exported WeChat zip"},
+                        ),
+                        ActionSpec(
+                            name="check_backup",
+                            description="Re-scan iPhone backup directory after a fresh backup",
+                            params={"backup_dir": "Optional path to MobileSync/Backup or device folder"},
+                        ),
+                    ],
+                )
+            case "storing":
+                return StateView(
+                    category="running",
+                    progress="3/3",
+                    hint="Validating archive and storing into L0...",
+                    actions=[],
+                )
+            case "done":
+                return StateView(
+                    category="idle",
+                    progress="3/3",
+                    hint=f"WeChat archive imported into L0 ({data.get('last_l0_ref', 'ok')}).",
+                    actions=[
+                        ActionSpec(
+                            name="start_new_import",
+                            description="Start another one-off WeChat history import",
+                            params={},
+                        ),
+                        ActionSpec(
+                            name="import_zip",
+                            description="Import an additional WeChat export zip directly",
+                            params={"zip_path": "Local path to exported WeChat zip"},
+                        ),
+                    ],
+                )
+            case _:
+                raise IngestionError(f"Unknown WeChat ingestion state: {state!r}")
+
+    def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
+        match (state, action):
+            case ("await_iphone_backup" | "await_zip_export", "check_backup"):
+                info = inspect_ios_wechat_backup(params.get("backup_dir"))
+                ctx.data.update(
+                    backup_path=info.backup_path,
+                    device_name=info.device_name,
+                    ios_version=info.ios_version,
+                    backup_time=info.backup_time,
+                    wechat_files=info.wechat_files,
+                    message_dbs=info.message_dbs,
+                )
+                return "await_zip_export"
+
+            case ("await_iphone_backup" | "await_zip_export" | "done", "import_zip"):
+                zip_path = params.get("zip_path")
+                if not zip_path or not isinstance(zip_path, str):
+                    raise IngestionError(
+                        "import_zip requires a non-empty 'zip_path' parameter",
+                        sample={"missing_param": "zip_path"},
+                    )
+                meta = validate_wechat_zip(zip_path)
+                ctx.transition("storing")
+                l0 = ctx.put_l0_file(zip_path, mime_type="application/zip", metadata=meta)
+                ctx.data["last_l0_ref"] = l0.ref
+                ctx.data["last_entry_count"] = meta["entry_count"]
+                return "done"
+
+            case ("done", "start_new_import"):
+                return "await_iphone_backup"
+
+            case _:
+                raise IngestionError(f"Unsupported transition ({state!r}, {action!r})")
+
+    def read_blob(
+        self,
+        ctx: SourceContext,
+        record: L0Record,
+        inner_path: str | None = None,
+    ) -> tuple[bytes, str]:
+        blob_path = ctx.l0_blob_path(record)
+        if blob_path is None or not blob_path.is_file():
+            raise IngestionError(f"L0 archive blob missing on disk for {record.ref}")
+        if inner_path is None:
+            return blob_path.read_bytes(), record.mime_type or "application/zip"
+
+        norm = PurePosixPath(inner_path.lstrip("/"))
+        if ".." in norm.parts:
+            raise IngestionError("Path traversal in archive inner_path is forbidden")
+        rel = norm.as_posix()
+
+        with zipfile.ZipFile(blob_path, "r") as zf:
+            names = set(zf.namelist())
+            chosen: str | None = None
+            if rel in names:
+                chosen = rel
+            else:
+                prefix = str(record.metadata.get("archive_prefix") or "")
+                if prefix and f"{prefix}{rel}" in names:
+                    chosen = f"{prefix}{rel}"
+                else:
+                    _, detected_prefix = find_zip_member(zf, ("messages.json", "messages.jsonl"))
+                    if detected_prefix and f"{detected_prefix}{rel}" in names:
+                        chosen = f"{detected_prefix}{rel}"
+            if chosen is None:
+                raise IngestionError(
+                    f"Attachment {rel!r} not found inside {record.ref}",
+                    sample={"requested_inner_path": PurePosixPath(rel).name},
+                )
+            data = zf.read(chosen)
+            mime = mimetypes.guess_type(chosen)[0] or "application/octet-stream"
+            return data, mime

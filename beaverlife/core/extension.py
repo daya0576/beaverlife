@@ -1,0 +1,312 @@
+"""Extension contracts, 4 state categories, and scoped execution contexts (ADR-0003, ADR-0004)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from beaverlife.core.models import (
+    L0Record,
+    Message,
+    Primitive,
+    PrimitiveType,
+    ValidationError,
+)
+from beaverlife.core.store import Store
+
+StateCategory = Literal["idle", "running", "waiting", "failed"]
+VALID_STATE_CATEGORIES: tuple[StateCategory, ...] = ("idle", "running", "waiting", "failed")
+
+
+class IngestionError(RuntimeError):
+    """Structured failure raised by extensions with an optional sanitized sample."""
+
+    def __init__(self, reason: str, *, sample: dict[str, Any] | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.sample = sample
+
+
+@dataclass(slots=True)
+class ActionSpec:
+    """Action allowed in a given custom state."""
+
+    name: str
+    description: str = ""
+    params: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "action": self.name,
+            "description": self.description,
+            "params": dict(self.params),
+        }
+
+
+@dataclass(slots=True)
+class StateView:
+    """Agent-facing projection of an extension's custom state."""
+
+    category: StateCategory
+    progress: str
+    hint: str
+    actions: list[ActionSpec] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.category not in VALID_STATE_CATEGORIES:
+            raise ValidationError(f"Invalid state category: {self.category!r}")
+
+
+def tool(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Mark a ViewExtension method as a read-only consumption tool (ADR-0005)."""
+    setattr(fn, "_beaverlife_tool", True)
+    return fn
+
+
+class SourceContext:
+    """Scoped context for source:<name> -> L0:<name> extensions."""
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        store: Store,
+        credentials: Mapping[str, str],
+        data: dict[str, Any],
+        on_transition: Callable[[str], None] | None = None,
+    ) -> None:
+        self.source = source
+        self._store = store
+        self.credentials = credentials
+        self.data = data
+        self._on_transition = on_transition
+        self.wrote_l0 = False
+
+    def transition(self, intermediate_state: str) -> None:
+        if self._on_transition is not None:
+            self._on_transition(intermediate_state)
+
+    def l0_records(self) -> list[L0Record]:
+        return self._store.list_l0(self.source)
+
+    def l0_blob_path(self, record: L0Record) -> Path | None:
+        if record.source != self.source:
+            raise ValidationError(f"Cross-source L0 access denied for {self.source!r}")
+        return self._store.l0_blob_path(record)
+
+    def put_l0_file(
+        self,
+        file_path: Path | str,
+        *,
+        mime_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> L0Record:
+        record, _ = self._store.put_l0_file(
+            self.source,
+            file_path,
+            mime_type=mime_type,
+            metadata=metadata,
+        )
+        self.wrote_l0 = True
+        return record
+
+    def put_l0_bytes(
+        self,
+        data: bytes,
+        *,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> L0Record:
+        record, _ = self._store.put_l0_bytes(
+            self.source,
+            data,
+            filename=filename,
+            mime_type=mime_type,
+            metadata=metadata,
+        )
+        self.wrote_l0 = True
+        return record
+
+    def put_l0_external(
+        self,
+        external_uri: str,
+        fingerprint: str,
+        *,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        size_bytes: int | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> L0Record:
+        record, _ = self._store.put_l0_external(
+            self.source,
+            external_uri,
+            fingerprint,
+            filename=filename,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            metadata=metadata,
+        )
+        self.wrote_l0 = True
+        return record
+
+
+class TransformContext:
+    """Scoped context for L0:<name> -> L1 extensions (no credential access)."""
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        extension_name: str,
+        extension_version: str,
+        store: Store,
+    ) -> None:
+        self.source = source
+        self.extension_name = extension_name
+        self.extension_version = extension_version
+        self._store = store
+
+    def l0_records(self) -> list[L0Record]:
+        return self._store.list_l0(self.source)
+
+    def l0_blob_path(self, record: L0Record) -> Path | None:
+        if record.source != self.source:
+            raise ValidationError(f"Cross-source L0 access denied for {self.source!r}")
+        return self._store.l0_blob_path(record)
+
+    def put_l1(self, item: Primitive) -> None:
+        if item.source != self.source:
+            raise ValidationError(
+                f"Extension {self.extension_name!r} for source {self.source!r} "
+                f"cannot write L1 item for source {item.source!r}"
+            )
+        self._store.put_l1(
+            item,
+            extension_name=self.extension_name,
+            extension_version=self.extension_version,
+        )
+
+
+class ViewContext:
+    """Scoped context for L1 / View:* -> View:<name> extensions (no credential access)."""
+
+    def __init__(
+        self,
+        *,
+        view_name: str,
+        view_dir: Path,
+        upstream_view_dirs: Mapping[str, Path],
+        allowed_primitive_types: set[PrimitiveType] | None,
+        store: Store,
+        blob_resolver: Callable[[str], tuple[bytes, str]],
+    ) -> None:
+        self.view_name = view_name
+        self.view_dir = view_dir
+        self._upstream_view_dirs = dict(upstream_view_dirs)
+        self._allowed_types = allowed_primitive_types
+        self._store = store
+        self._blob_resolver = blob_resolver
+
+    def upstream_view_dir(self, view_name: str) -> Path:
+        if view_name not in self._upstream_view_dirs:
+            raise ValidationError(
+                f"View {self.view_name!r} did not declare View:{view_name} in its inputs"
+            )
+        return self._upstream_view_dirs[view_name]
+
+    def iter_l1(
+        self,
+        *,
+        type_filter: PrimitiveType | None = None,
+        source: str | None = None,
+    ) -> Iterator[Primitive]:
+        if self._allowed_types is not None:
+            if type_filter is not None and type_filter not in self._allowed_types:
+                return
+            for t in sorted(self._allowed_types):
+                if type_filter is None or t == type_filter:
+                    yield from self._store.iter_l1(type_filter=t, source=source)
+            return
+        yield from self._store.iter_l1(type_filter=type_filter, source=source)
+
+    def get_l1(self, id: str) -> Primitive | None:
+        item = self._store.get_l1(id)
+        if item is not None and self._allowed_types is not None and item.type not in self._allowed_types:
+            return None
+        return item
+
+    def list_thread_messages(self, source: str, thread: str) -> list[Message]:
+        if self._allowed_types is not None and "Message" not in self._allowed_types:
+            return []
+        return self._store.list_thread_messages(source, thread)
+
+    def resolve_blob(self, ref: str) -> tuple[bytes, str]:
+        return self._blob_resolver(ref)
+
+    def cache_blob(self, data: bytes, *, mime_type: str | None = None, hint_name: str | None = None) -> Path:
+        return self._store.cache_blob(data, mime_type=mime_type, hint_name=hint_name)
+
+
+class BaseExtension:
+    """Every extension declares four things: name, input, output, version (ADR-0003)."""
+
+    name: str = ""
+    input: str | tuple[str, ...] = ""
+    output: str = ""
+    version: str = ""
+
+    @property
+    def inputs(self) -> tuple[str, ...]:
+        if isinstance(self.input, str):
+            return (self.input,) if self.input else ()
+        return tuple(self.input)
+
+
+class SourceExtension(BaseExtension):
+    """External source:<name> -> L0:<name> extension owning a persisted custom state machine."""
+
+    initial_state: str = "idle"
+
+    def describe_state(self, state: str, data: Mapping[str, Any], ctx: SourceContext) -> StateView:
+        raise NotImplementedError
+
+    def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
+        raise NotImplementedError
+
+    def read_blob(
+        self,
+        ctx: SourceContext,
+        record: L0Record,
+        inner_path: str | None = None,
+    ) -> tuple[bytes, str]:
+        blob_path = ctx.l0_blob_path(record)
+        if blob_path is None or inner_path is not None:
+            raise IngestionError(
+                f"Extension {self.name!r} does not support reading {inner_path or record.external_uri!r}"
+            )
+        return blob_path.read_bytes(), record.mime_type or "application/octet-stream"
+
+
+class TransformExtension(BaseExtension):
+    """Pure L0:<name> -> L1 normalizer extension."""
+
+    def run(self, ctx: TransformContext) -> None:
+        raise NotImplementedError
+
+
+class ViewExtension(BaseExtension):
+    """Derived L1 / View:* -> View:<name> extension that may expose consumption tools."""
+
+    def run(self, ctx: ViewContext) -> None:
+        raise NotImplementedError
+
+    def declared_tools(self) -> dict[str, Callable[..., Any]]:
+        tools: dict[str, Callable[..., Any]] = {}
+        for attr_name in dir(self):
+            attr = getattr(self, attr_name)
+            if callable(attr) and getattr(attr, "_beaverlife_tool", False):
+                tools[attr_name] = attr
+        return tools
