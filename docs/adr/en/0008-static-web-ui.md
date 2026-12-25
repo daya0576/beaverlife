@@ -21,6 +21,17 @@ Rendering the same cards in Python on first load and JavaScript on refresh creat
 
 For example, the backend returns daily counts by record type. The browser selects the year and type and draws the heatmap with CSS Grid. It never downloads individual messages to compute the chart.
 
+## Inspection, not administration
+
+The primary tasks are checking ingestion progress and inspecting data quality. The UI is read-only. It does not provide search, write actions, custom view widgets or automatic quality judgments.
+
+- Show progress per pipeline. The calendar measures **event time**, not import time, by server-local date. Filter by year, primitive type and source. Exclude undated records and entities from the calendar.
+- Select a date to inspect matching L1 records below the calendar. Select a primitive count to sample that type across all dates, including undated entities.
+- Randomly sample at most **10 records total** across the selection, without replacement. Keep the sample stable during polling. Change it only on explicit selection, filter change or resampling. No pagination.
+- Group rows by primitive in tables with type-specific columns. Show stored names and IDs as defined in [ADR-0001](0001-minimal-canonical-primitives.md). Expand a row to inspect its complete L1 record, without fetching L0 or offering a separate copy action.
+
+Bind to loopback by default. Explicit LAN access is unauthenticated: warn at startup that anyone who can reach the port can read personal samples. Do not preload samples or persist them in browser storage.
+
 ## Visual style
 
 - Use a quiet, neutral palette, system fonts, fine borders and consistent spacing. Follow the system light or dark theme. Reserve color for data, status and source identity.

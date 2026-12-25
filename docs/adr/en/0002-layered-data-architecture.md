@@ -20,6 +20,12 @@ Ongoing data does not use a separate live pipeline; it is appended to L0 as incr
 
 Views are not a single fixed layer: any number of derived views may be generated from L1 or from other views, each declaring its own output structure and lifecycle.
 
+### Overlapping records and replay
+
+- For the same ID, keep the first `Message` and accumulate distinct provenance references. Never overwrite its content or backfill a missing name from a later batch.
+- For `Document`, `Media` and `Entity`, keep the latest known state and accumulate provenance. Compare source update times, falling back to original snapshot times, not import order. Missing fields do not erase known values.
+- Rebuild L1 by replaying L0 in persisted append order. With the same inputs and parser versions, replay must reproduce the same normalized facts and provenance as incremental ingestion.
+
 ## Examples
 
 ### WeChat

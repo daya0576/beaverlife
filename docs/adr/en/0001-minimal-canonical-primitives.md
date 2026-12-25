@@ -19,4 +19,6 @@ Converge all normalized data into 4 primitives, modeled by the nature of the inf
 
 `Entity` records only single-source identity; cross-source entity merging belongs to derived views ([ADR-0002](0002-layered-data-architecture.md)).
 
+Store each explicit entity reference (sender, recipients and an entity-backed thread) as an `{id, name}` snapshot in L1. The ID is stable within the source. The name is what that input batch provides, not necessarily the name at the event time. Use `null` when unknown. Keep opaque thread IDs for conversations without an entity. A view may resolve a current name separately.
+
 Shared by all primitives: deterministic `id`, `type`, `source`, `time` (optional when no event time applies, such as `Entity`), `provenance_refs` (one or more raw references), and `metadata`.
