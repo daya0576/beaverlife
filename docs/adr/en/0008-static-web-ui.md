@@ -14,10 +14,10 @@ Rendering the same cards in Python on first load and JavaScript on refresh creat
 
 **Separate the code, ship one application.** `beaverlife ui` serves the frontend and backend from the same origin. The Python package includes the static assets and works offline without Node.js, a bundler, or a CDN.
 
-| Boundary | Responsibility |
+| Layer | Responsibility |
 |---|---|
-| Python standard-library HTTP server | Serve packaged assets, read-only JSON under `/api/`, and agent guides under `/welcome/`. Return exact counts and structured data, not HTML fragments or formatted labels. |
-| Browser | Use semantic HTML, native CSS and JavaScript ES modules in `beaverlife/static/`. Own layout, navigation, filters, formatting and rendering. Use the same rendering code on first load and refresh. |
+| Backend | Use the Python standard library to serve static assets, read-only JSON under `/api/`, and agent guides under `/welcome/`. Return exact counts and structured data without formatting them for display. |
+| Frontend | Use semantic HTML, native CSS and JavaScript ES modules in `beaverlife/static/` for layout, navigation, filtering, formatting and rendering. Use the same rendering code on first load and refresh. |
 
 For example, the backend returns daily counts by record type. The browser selects the year and type and draws the heatmap with CSS Grid. It never downloads individual messages to compute the chart.
 
