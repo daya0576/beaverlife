@@ -35,7 +35,8 @@ function tabFromHash() {
 }
 
 function setTab(next) {
-  if (document.documentElement.dataset.tab !== next) {
+  const changed = document.documentElement.dataset.tab !== next;
+  if (changed) {
     samples.close();
     calendar.clearDay();
   }
@@ -46,7 +47,7 @@ function setTab(next) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (next === "statistics") calendar.revealDate();
+  if (changed && next === "statistics") calendar.enter();
   const targetHash = "#" + next;
   if (location.hash !== targetHash) {
     history.replaceState(null, "", targetHash);

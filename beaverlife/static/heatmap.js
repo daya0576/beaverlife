@@ -168,9 +168,18 @@ export function activityCalendar(samples, renderStats) {
     if (!to && available.has(previousYear)) year.value = previousYear;
     draw();
     if (dayChanged || previousYear !== year.value) revealDate();
+    // Only open on entry or follow an open selection across midnight.
+    if (first && document.documentElement.dataset.tab === "statistics") showSelection();
+    else if (selectedDay && (selectedDay !== from || from !== to)) showSelection();
   }
 
-  function applyFilters() {
+  function enter() {
+    if (!stats) return;
+    revealDate();
+    showSelection();
+  }
+
+  function applyFilters(scroll = false) {
     const url = new URL(location.href);
     url.searchParams.set("year", year.value);
     url.searchParams.set("period", period.value);
@@ -183,14 +192,9 @@ export function activityCalendar(samples, renderStats) {
     if (source.value) url.searchParams.set("source", source.value);
     else url.searchParams.delete("source");
     history.replaceState(null, "", url);
-    if (selectedDay && selectedDay === from && from === to) {
-      showDay(selectedDay, false);
-    } else {
-      clearDay();
-      samples.close();
-    }
     draw();
     revealDate();
+    showSelection(scroll);
   }
   period.addEventListener("change", () => {
     if (period.value === "custom") setRange(from || stats.today, to || stats.today);
@@ -219,7 +223,7 @@ export function activityCalendar(samples, renderStats) {
     }
     applyFilters();
   });
-  source.addEventListener("change", applyFilters);
+  source.addEventListener("change", () => applyFilters());
   buttons.forEach(btn => btn.addEventListener("click", () => {
     filter = btn.textContent;
     applyFilters();
@@ -238,11 +242,15 @@ export function activityCalendar(samples, renderStats) {
     grid.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
   }
 
-  function showDay(day, scroll) {
+  function showSelection(scroll = false) {
     clearDay();
-    selectedDay = day;
-    grid.querySelector('[data-date="' + day + '"]')?.setAttribute("aria-pressed", "true");
-    const query = { day };
+    if (!from || from !== to) {
+      samples.close();
+      return;
+    }
+    selectedDay = from;
+    grid.querySelector('[data-date="' + from + '"]')?.setAttribute("aria-pressed", "true");
+    const query = { day: from };
     if (filter !== "All") query.type = filter;
     if (source.value) query.source = source.value;
     samples.show(query, scroll);
@@ -252,9 +260,7 @@ export function activityCalendar(samples, renderStats) {
     if (!day) return;
     period.value = day === stats.today ? "today" : "custom";
     setRange(day, day);
-    clearDay();
-    applyFilters();
-    showDay(day, true);
+    applyFilters(true);
   });
   grid.addEventListener("pointerleave", e => {
     if (e.pointerType === "mouse") summary.innerHTML = overview;
@@ -272,5 +278,5 @@ export function activityCalendar(samples, renderStats) {
       next.focus();
     }
   });
-  return { update, clearDay, revealDate };
+  return { update, clearDay, enter };
 }
