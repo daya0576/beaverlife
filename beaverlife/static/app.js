@@ -26,7 +26,7 @@ function renderSourceIcon(src) {
 
 function tabFromHash() {
   if (location.hash === "#statistics") return "statistics";
-  return ["#sources", "#pipelines"].includes(location.hash) ? "sources" : "home";
+  return ["#connections", "#sources", "#pipelines"].includes(location.hash) ? "connections" : "home";
 }
 
 function setTab(next) {
@@ -118,7 +118,7 @@ function renderSourcePicker(list) {
     <section class="platform-group">
       <h2 class="platform-tag">${esc(platform)}</h2>
       ${tiles.join("")}
-    </section>`).join("") || '<p class="page-sub">No data sources available.</p>';
+    </section>`).join("") || '<p class="page-sub">No connections available.</p>';
 }
 
 function importSummary(pipe, source) {
@@ -234,7 +234,7 @@ function render(snap) {
   const repoLabel = repoUrl.replace(/^https?:\/\//, "");
   const storageHtml = snap.initialized
     ? '<code class="inline-code">' + esc(snap.home) + "</code>"
-    : '<div class="row-between"><span style="color:var(--muted)">Not initialized</span><button class="text-btn" type="button" data-jump="sources">Choose storage via Data Sources &rarr;</button></div>';
+    : '<div class="row-between"><span style="color:var(--muted)">Not initialized</span><button class="text-btn" type="button" data-jump="connections">Choose storage via Connections &rarr;</button></div>';
 
   document.getElementById("overview-card").innerHTML =
     '<div class="kv">' +

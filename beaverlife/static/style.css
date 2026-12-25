@@ -86,8 +86,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .bar-fill{height:100%;background:var(--fg);border-radius:3px;opacity:.72}
 .type-num{text-align:right;width:90px;color:var(--muted)}
 
-:where(#tab-sources) summary{display:flex;align-items:center;list-style:none;cursor:pointer}
-#tab-sources summary::-webkit-details-marker{display:none}
+:where(#tab-connections) summary{display:flex;align-items:center;list-style:none;cursor:pointer}
+#tab-connections summary::-webkit-details-marker{display:none}
 .source-row{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:9px;overflow-wrap:anywhere}
 .source-row + .source-row{margin-top:10px}
 .source-row summary{gap:14px;padding:18px 160px 18px 18px;min-height:80px;border-radius:9px}
