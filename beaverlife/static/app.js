@@ -59,12 +59,44 @@ document.getElementById("app-main").addEventListener("click", e => {
   }).catch(() => window.prompt("Copy this import prompt:", button.dataset.prompt));
 });
 
-function buildPrompt(src) {
+const SOURCE_PLATFORMS = {
+  wechat: [
+    { platform: "macOS", mode: "live", label: "Live sync", steps: ["await_db_key", "await_sync"] },
+    { platform: "iOS", mode: "history", label: "iPhone backup", steps: ["await_iphone_backup", "await_zip_export", "await_import"] }
+  ]
+};
+
+function buildPrompt(src, option) {
   const url = location.origin + "/welcome/" + encodeURIComponent(src.source) + ".md";
   if (src.pipeline_id) {
     return `Read ${url} and help me continue pipeline ${src.pipeline_id}. Check its status by ID first. Do not start a new pipeline.`;
   }
-  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data. Keep existing pipelines separate.`;
+  const mode = option?.mode ? ` for ${option.platform} (${option.label}, use -p mode=${option.mode})` : "";
+  return `Read ${url} and help me start a new pipeline to import my ${src.title || src.source} data${mode}. Keep existing pipelines separate.`;
+}
+
+function renderSourcePicker(list) {
+  const groups = new Map();
+  for (const src of list) {
+    const options = SOURCE_PLATFORMS[src.source] || [{ platform: "Other" }];
+    for (const option of options) {
+      const { platform, label } = option;
+      if (!groups.has(platform)) groups.set(platform, []);
+      const title = esc(src.title || src.source);
+      groups.get(platform).push(`
+        <button class="src-tile" type="button" data-source="${esc(src.source)}"
+                data-prompt="${esc(buildPrompt(src, option))}" aria-label="Copy new import prompt for ${title} on ${esc(platform)}">
+          ${renderSourceIcon(src)}
+          <span class="tile-name">${title}${label ? `<span class="src-stats">${esc(label)}</span>` : ""}</span>
+          <span class="tile-feedback" aria-hidden="true">Copied</span>
+        </button>`);
+    }
+  }
+  return Array.from(groups, ([platform, tiles]) => `
+    <section class="platform-group">
+      <h2 class="platform-tag">${esc(platform)}</h2>
+      ${tiles.join("")}
+    </section>`).join("") || '<p class="page-sub">No data sources available.</p>';
 }
 
 function importSummary(pipe, source) {
@@ -79,18 +111,15 @@ function importSummary(pipe, source) {
 }
 
 function renderPipelineStatus(pipe, steps) {
-  if (pipe.category === "failed") return '<span class="status err">Failed</span>';
-  if (pipe.category === "idle") {
-    return `<span class="status ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
-  }
-  const current = steps.find(step => step.status === "waiting" || step.status === "running");
-  const label = current?.label || (pipe.category === "running" ? "Running" : "In progress");
-  const segments = steps.map(step => `<i class="${esc(step.status)}"></i>`).join("");
-  return `
-    <span class="status active">
-      ${esc(label)}${pipe.progress ? " · " + esc(pipe.progress) : ""}
-      ${segments ? `<span class="step-track" aria-hidden="true">${segments}</span>` : ""}
-    </span>`;
+  const current = steps.find(step => ["waiting", "running", "failed"].includes(step.status))
+    || steps.findLast(step => step.status === "done");
+  const option = SOURCE_PLATFORMS[pipe.source]?.find(item => item.steps.includes(current?.id));
+  const tag = option ? `<span class="platform-tag">${esc(option.platform)}</span>` : "";
+  let status = "";
+  if (pipe.category === "failed") status = '<span class="err">Failed</span>';
+  else if (pipe.category === "idle") status = `<span class="ok">${pipe.state === "live_done" ? "Synced" : "Completed"}</span>`;
+  else if (!tag) status = esc(current?.label || "In progress");
+  return `<span class="status">${status}${tag}</span>`;
 }
 
 const WECHAT_NEXT_STEPS = {
@@ -221,17 +250,7 @@ function render(snap) {
 
   const picker = document.getElementById("add-source");
   if (!snapshot) picker.open = !pipelines.length;
-  const sourcesRoot = document.getElementById("sources-list");
-  sourcesRoot.innerHTML = list.map(src => {
-    const title = esc(src.title || src.source);
-    return `
-      <button class="src-tile" type="button" data-source="${esc(src.source)}"
-              data-prompt="${esc(buildPrompt(src))}" aria-label="Copy new import prompt for ${title}">
-        ${renderSourceIcon(src)}
-        <span class="tile-name">${title}</span>
-        <span class="tile-feedback" aria-hidden="true">Copied</span>
-      </button>`;
-  }).join("") || '<p class="page-sub">No data sources available.</p>';
+  document.getElementById("sources-list").innerHTML = renderSourcePicker(list);
 }
 
 const samples = samplePanel();

@@ -70,7 +70,7 @@ class UiAndFirstRunTest(unittest.TestCase):
                 self.assertIn("Life Tracker", html)
                 self.assertNotIn('data-tab="pipelines"', html)
                 self.assertIn('id="connected-sources"', html)
-                self.assertIn("Add data source", html)
+                self.assertIn("New data source", html)
                 self.assertIn("Data Sources", html)
                 self.assertNotIn("WeChat", html)
                 self.assertIn('type="module" src="/static/app.js"', html)
