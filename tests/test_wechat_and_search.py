@@ -207,8 +207,29 @@ class WechatAndSearchEndToEndTest(unittest.TestCase):
             finally:
                 kernel.close()
 
-            # Subprocess CLI verification (list, search, get --raw, auth)
+            # Subprocess CLI verification (welcome, list, search, get --raw, auth)
             env = dict(os.environ, BEAVERLIFE_HOME=str(home))
+            proc_welcome = subprocess.run(
+                [sys.executable, "-m", "beaverlife"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=True,
+            )
+            self.assertIn("Agent Rules:", proc_welcome.stdout)
+            self.assertIn("Self-Evolution (ADR-0007)", proc_welcome.stdout)
+
+            proc_welcome_json = subprocess.run(
+                [sys.executable, "-m", "beaverlife", "welcome", "--json"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=True,
+            )
+            welcome_data = json.loads(proc_welcome_json.stdout)
+            self.assertEqual(welcome_data["totals"]["l0_archives"], 2)
+            self.assertEqual(len(welcome_data["agent_rules"]), 3)
+
             proc_search = subprocess.run(
                 [sys.executable, "-m", "beaverlife", "search", "hemoglobin", "--type", "Media"],
                 capture_output=True,

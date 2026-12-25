@@ -18,7 +18,7 @@ Personal data as context for AI agents.
 
 ```bash
 export BEAVERLIFE_HOME="/path/to/data"
-uv run beaverlife list
+uv run beaverlife welcome
 uv run beaverlife status wechat
 uv run beaverlife search "report"
 ```

@@ -8,7 +8,7 @@ Data sources change, formats shift, and edge cases appear first during real agen
 
 ## Decision
 
-Self-evolution rules are injected into the external agent's context (via skill instructions) rather than coupling Core ([ADR-0006](0006-core-extension-boundary.md)) to an issue tracker. Whenever the agent hits a problem or hears a user complaint, it suggests creating an issue; once the user agrees, the agent files or appends to it instead of modifying code directly.
+Self-evolution rules are injected into the external agent's context (via the CLI `welcome` entry point) rather than coupling Core ([ADR-0006](0006-core-extension-boundary.md)) to an issue tracker. Whenever the agent hits a problem or hears a user complaint, it suggests creating an issue; once the user agrees, the agent files or appends to it instead of modifying code directly.
 
 | Problem type | Examples |
 |---|---|
