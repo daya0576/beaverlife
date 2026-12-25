@@ -65,4 +65,6 @@ class ActivityTest(unittest.TestCase):
             sample = sample_l1(home, day=local_day, source="demo")
             self.assertEqual(len(sample), 10)
             self.assertEqual(len({r["id"] for r in sample}), 10)
-            self.assertTrue(all(r["provenance_refs"] == refs for r in sample))
+            for record in sample:
+                expected = [raw.ref, other.ref] if record["id"] == "demo:2" else refs
+                self.assertEqual(record["provenance_refs"], expected)
