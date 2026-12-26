@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 from datetime import date
+import io
 import json
 import os
 from pathlib import Path
@@ -11,15 +13,62 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from beaverlife.core.kernel import Kernel, init_home
+from beaverlife.core.models import Document
+from beaverlife.core.store import Store
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.ui import create_ui_server
 
 
 class UiAndFirstRunTest(unittest.TestCase):
+    def test_source_counts_cache_tracks_wal_and_slow_logs_redact_request_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "data"
+            init_home(home, config_path=Path(tmp) / "config.json")
+            writer = Store(home)
+            server = create_ui_server(port=0, home=home)
+            base = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def sources():
+                with urlopen(f"{base}/api/sources?secret=private-value") as response:
+                    return json.load(response)
+
+            logs = io.StringIO()
+            with redirect_stderr(logs), patch("beaverlife.ui._SLOW_REQUEST_SECONDS", 0), patch.object(
+                Store, "count_l1_by_source", autospec=True, side_effect=Store.count_l1_by_source
+            ) as scan:
+                try:
+                    raw, _ = writer.put_l0_bytes("rss", b"fixture")
+                    self.assertEqual(sources()["totals"]["l1_records"], 0)
+                    self.assertEqual(sources()["totals"]["l1_by_type"], {})
+                    self.assertEqual(scan.call_count, 1)
+                    writer.put_l1(Document("rss:1", "rss", "2026-01-01", "Private", provenance_refs=[raw.ref]),
+                                  extension_name="rss", extension_version="1")
+                    updated = sources()
+                    self.assertEqual(updated["totals"]["l1_records"], 1)
+                    rss = next(s for s in updated["sources"] if s["source"] == "rss")
+                    self.assertEqual(rss["l1_by_type"], {"Document": 1})
+                    self.assertEqual(rss["l1_count"], 1)
+                    self.assertEqual(scan.call_count, 2)
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(f"{base}/private-path")
+                    error.exception.close()
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join()
+                    writer.close()
+            self.assertIn("slow_request GET /api/sources status=200 elapsed_ms=", logs.getvalue())
+            self.assertIn("slow_request GET other status=404", logs.getvalue())
+            self.assertNotIn("private", logs.getvalue().lower())
+            self.assertNotIn("127.0.0.1", logs.getvalue())
+
     def test_first_run_does_not_pollute_disk_and_transitions_on_init(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

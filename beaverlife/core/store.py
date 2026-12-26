@@ -652,6 +652,14 @@ class Store:
             row = self._conn.execute("SELECT COUNT(*) FROM l1_primitives").fetchone()
         return int(row[0])
 
+    def count_l1_by_source(self) -> dict[str, dict[str, int]]:
+        counts: dict[str, dict[str, int]] = {}
+        for source, kind, count in self._conn.execute(
+            "SELECT source, type, COUNT(*) FROM l1_primitives GROUP BY source, type"
+        ):
+            counts.setdefault(source, {})[kind] = count
+        return counts
+
     def count_l1_by_type(self, source: str | None = None) -> dict[str, int]:
         if source is not None:
             rows = self._conn.execute(

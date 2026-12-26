@@ -633,11 +633,12 @@ class Kernel:
             for flow, counts in zip(flows, self.store.connection_counts(source, groups)):
                 flow["l1_by_type"] = counts
 
-    def list_sources(self) -> list[dict[str, Any]]:
+    def list_sources(self, *, l1_counts: dict[str, dict[str, int]] | None = None) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for source in sorted(self._sources.keys()):
             ext = self._sources[source]
             st = self.status(source)
+            counts = self.store.count_l1_by_type(source) if l1_counts is None else l1_counts.get(source, {})
             result.append(
                 {
                     "source": source,
@@ -654,8 +655,8 @@ class Kernel:
                     "pipeline_count": self.store.count_pipelines(source),
                     "l0_count": self.store.count_l0(source),
                     "l0_bytes": self.store.sum_l0_bytes(source),
-                    "l1_count": self.store.count_l1(source),
-                    "l1_by_type": self.store.count_l1_by_type(source),
+                    "l1_count": sum(counts.values()),
+                    "l1_by_type": counts.copy(),
                     "pipeline": self._source_flow(source),
                 }
             )

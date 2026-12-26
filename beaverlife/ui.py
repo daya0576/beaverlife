@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,11 +14,13 @@ import re
 import shlex
 import shutil
 import sys
+from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from beaverlife import __version__
-from beaverlife.core.activity import ActivityCache, Statistics, day_filter, latest_l1, sample_l1
+from beaverlife.core.activity import ActivityCache, Statistics, database_revision, day_filter, latest_l1, sample_l1
 from beaverlife.core.extension import (
     BaseExtension,
     SourceExtension,
@@ -27,6 +30,7 @@ from beaverlife.core.extension import (
 )
 from beaverlife.core.kernel import Kernel, resolve_home
 from beaverlife.core.models import ValidationError
+from beaverlife.core.store import Store
 from beaverlife.demo import demo_page
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.live import attach_live_days
@@ -40,6 +44,30 @@ _ASSETS = {
     "/static/style.css": ("style.css", "text/css"),
     **{f"/static/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "format", "heatmap", "samples", "flow", "demo")},
 }
+
+
+_SLOW_REQUEST_SECONDS = 0.4
+_LOG_ROUTES = {
+    *_ASSETS, "/demo", "/demo/", "/welcome.md", "/api/sources", "/api/flow",
+    "/api/activity", "/api/statistics", "/api/statistics/connections", "/api/samples",
+}
+
+
+class _SourceCountsCache:
+    """Share only aggregate counts, never live pipeline state or credentials."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._key = None
+        self._counts: dict[str, dict[str, int]] = {}
+
+    def get(self, store: Store) -> dict[str, dict[str, int]]:
+        with self._lock:
+            key = database_revision(store.db_path)
+            if key != self._key:
+                self._counts = store.count_l1_by_source()
+                self._key = key
+            return self._counts
 
 
 class _CatalogCollector:
@@ -87,6 +115,7 @@ def build_snapshot(
     *,
     config_path: Path | str | None = None,
     read_only: bool = False,
+    counts_cache: _SourceCountsCache | None = None,
 ) -> dict[str, Any]:
     """Build a live catalog and state snapshot without creating files on first run."""
     res = resolve_home(home, config_path=config_path)
@@ -169,7 +198,11 @@ def build_snapshot(
     kernel = Kernel(home=res.home, read_only=read_only)
     try:
         register_builtin_extensions(kernel)
-        sources = kernel.list_sources()
+        counts = counts_cache.get(kernel.store) if counts_cache else kernel.store.count_l1_by_source()
+        totals: Counter[str] = Counter()
+        for by_type in counts.values():
+            totals.update(by_type)
+        sources = kernel.list_sources(l1_counts=counts)
         for source in sources:
             source["archives"] = kernel.store.archive_summary(source["source"])
         return {
@@ -183,8 +216,8 @@ def build_snapshot(
             "totals": {
                 "l0_archives": kernel.store.count_l0(),
                 "l0_bytes": kernel.store.sum_l0_bytes(),
-                "l1_records": kernel.store.count_l1(),
-                "l1_by_type": kernel.store.count_l1_by_type(),
+                "l1_records": totals.total(),
+                "l1_by_type": dict(totals),
             },
             "sources": sources,
             "pipelines": kernel.list_pipelines(include_connections=read_only),
@@ -397,6 +430,7 @@ def create_ui_server(
     """Serve packaged files and read-only, same-origin APIs."""
     resolved_cli = cli_cmd or detect_cli_command(home)
     activity = ActivityCache()
+    counts_cache = _SourceCountsCache()
     previews = _connection_previews()
 
     class Handler(BaseHTTPRequestHandler):
@@ -409,6 +443,7 @@ def create_ui_server(
                 etag = f'"{hashlib.sha256(body).hexdigest()}"'
                 if self.headers.get("If-None-Match") == etag:
                     status = HTTPStatus.NOT_MODIFIED
+            self._status = status
             self.send_response(status)
             self.send_header("Content-Type", mime + "; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -433,6 +468,22 @@ def create_ui_server(
             self._send("application/json", json.dumps(data, ensure_ascii=False).encode(), status)
 
         def do_GET(self) -> None:  # noqa: N802
+            start = monotonic()
+            self._status = 500
+            try:
+                self._serve_get()
+            finally:
+                elapsed = monotonic() - start
+                if elapsed >= _SLOW_REQUEST_SECONDS:
+                    # Never log raw request targets, query values, or client addresses.
+                    route = self.path.partition("?")[0]
+                    if route not in _LOG_ROUTES:
+                        route = "/welcome/:source.md" if _WELCOME_SOURCE_RE.fullmatch(route) else "other"
+                    stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
+                    print(f"{stamp} slow_request GET {route} status={self._status} elapsed_ms={elapsed * 1000:.0f}",
+                          file=sys.stderr, flush=True)
+
+        def _serve_get(self) -> None:
             try:
                 parsed = urlparse(self.path)
                 path = parsed.path
@@ -505,7 +556,7 @@ def create_ui_server(
                 if path not in ("/api/sources", "/welcome.md") and not match:
                     self._json({"error": "NotFound"}, HTTPStatus.NOT_FOUND)
                     return
-                snap = build_snapshot(home, config_path=config_path, read_only=True)
+                snap = build_snapshot(home, config_path=config_path, read_only=True, counts_cache=counts_cache)
                 if path == "/api/sources":
                     for source in snap["sources"]:
                         source["previews"] = previews[source["source"]]

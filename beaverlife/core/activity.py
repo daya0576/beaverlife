@@ -32,6 +32,11 @@ def _revision(path: Path) -> tuple[int, int, int] | None:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def database_revision(db: Path):
+    """Include pending WAL changes as well as replacements and checkpoints."""
+    return db, _revision(db), _revision(db.with_name(db.name + "-wal"))
+
+
 @dataclass
 class Statistics:
     totals: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -63,7 +68,7 @@ class ActivityCache:
     def statistics(self, home: Path, *, scope: tuple[str, frozenset[str]] | None = None) -> Statistics:
         db = home / "core.db"
         with self._lock:
-            key = (db, _revision(db), _revision(home / "core.db-wal"))
+            key = database_revision(db)
             if key[1] is None:
                 return Statistics()
             if key != self._key:
