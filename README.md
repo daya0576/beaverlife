@@ -2,7 +2,7 @@
 
 Personal data as context for AI agents.
 
-**[Try the live demo](https://raw.githack.com/daya0576/beaverlife/gh-pages/index.html)** · Read-only snapshot with real counts and fictional records.
+**[Try the live demo](https://beaverlife.pages.dev/demo/latest/)** · Read-only snapshot with real counts and fictional records.
 
 [![Connections: import progress for WeChat on macOS](docs/screenshots/connections.png)](docs/screenshots/connections.png)
 
