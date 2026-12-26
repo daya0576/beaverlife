@@ -53,12 +53,14 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const { id, platform } = feed;
       const name = feed.name || src.title || src.source;
       const title = platform && !inline ? `${name} · ${platform}` : name;
-      const size = feed.bytes ? ` · ${fmtBytes(feed.bytes)}` : "";
+      const extra = text => `<span class="flow-extra">${esc(text)}</span>`;
+      const size = feed.bytes ? extra(fmtBytes(feed.bytes)) : "";
       const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
         label: [name, platform].filter(Boolean).join(" · "),
-        note: count + size,
+        heading: esc(name) + (platform && !inline ? extra(platform) : ""),
+        note: count + size, total: feed.count,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -98,9 +100,9 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
     depth.set(id, column);
     columns[column] ??= new Map();
     columns[column].set(id, {
-      title: viewName(id), icon: id === "View:search" ? searchIcon : icons.Document,
-      note: id === "View:search" ? "Full-text index" : "Derived view",
-      inputs: [...inputs], detail: `Version ${esc(view.version)}`
+      title: id === "View:search" ? "Search index" : viewName(id),
+      icon: id === "View:search" ? searchIcon : icons.Document,
+      note: `Version ${esc(view.version)}`, inputs: [...inputs]
     });
   }
   return columns;
@@ -165,14 +167,15 @@ export function dataFlow(root, options) {
     const { signal } = pending;
     const query = new URLSearchParams(scope);
     query.set("type", type);
-    body.textContent = "Loading…";
+    const items = type === "Archive" ? "archives" : "records";
+    body.textContent = `Loading ${items}…`;
     try {
       const rows = await options.getJson("/api/flow?" + query, { signal });
       if (signal.aborted) return;
       if (rows.length) body.replaceChildren(tableFor(type, rows));
-      else body.textContent = "No matching records.";
+      else body.textContent = `No ${items} found.`;
     } catch {
-      if (!signal.aborted) body.textContent = "Could not load details. Select the node again to retry.";
+      if (!signal.aborted) body.textContent = `Could not load ${items}. Close and reopen this card to try again.`;
     }
   }
 
@@ -188,9 +191,9 @@ export function dataFlow(root, options) {
     if (!node) return;
     if (!node.type) {
       const names = keys => keys.map(key => esc(nodes.get(key).title)).join(", ");
-      detail.innerHTML = `<strong>${esc(node.title)}</strong><span>${node.detail}</span>
-        <span>From: ${names(node.inputs)}</span>
-        ${node.outputs.length ? `<span>To: ${names(node.outputs)}</span>` : ""}`;
+      detail.innerHTML = `<strong>${esc(node.title)}</strong>
+        <span>Built from: ${names(node.inputs)}</span>
+        ${node.outputs.length ? `<span>Used by: ${names(node.outputs)}</span>` : ""}`;
       return;
     }
     const archive = node.type === "Archive";
@@ -204,8 +207,9 @@ export function dataFlow(root, options) {
     const refresh = () => {
       const input = nodes.get(connection);
       const total = input?.counts[node.type] ?? node.total;
-      detail.querySelector(".flow-heading span").innerHTML = archive ? node.note :
-        total > 10 ? `Latest 10 of ${countHtml(total)}` : countHtml(total) + (total === 1 ? " record" : " records");
+      const unit = archive ? "archive" : "record";
+      const count = `${countHtml(total)} ${unit}${total === 1 ? "" : "s"}`;
+      detail.querySelector(".flow-heading span").innerHTML = total > 10 ? `Latest 10 of ${count}` : count;
       loadRows(body, node.type, node.query || input?.query || all);
     };
     if (!archive && options.inline && inputs.length === 1) {
@@ -250,16 +254,16 @@ export function dataFlow(root, options) {
     if (!nodes.size) {
       selected = null;
       graph = null;
-      root.innerHTML = options.inline ? "" : '<div class="panel">No archives yet. <a class="text-btn" href="/connections" data-jump>Go to Connections →</a></div>';
+      root.innerHTML = options.inline ? "" : '<div class="panel">No data imported yet. <a class="text-btn" href="/connections" data-jump>Choose a source →</a></div>';
       return;
     }
     const lanes = columns.map((column, i) => `
       <section class="flow-lane">
-        <h2>${["Archives (L0)", "Records (L1)", "Views"][i] || "Views"}</h2>
+        <h2>${["Raw data (L0)", "Normalized records (L1)"][i] || "Derived views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
           <button type="button" data-node="${esc(id)}" class="flow-node">
-            ${node.icon || ""}<span><strong>${esc(node.title)}</strong><span>${node.note}</span></span>
-          </button>`).join("") || '<span class="page-sub">None yet</span>'}</div>
+            ${node.icon || ""}<span><strong>${node.heading || esc(node.title)}</strong><span>${node.note}</span></span>
+          </button>`).join("") || `<span class="page-sub">${i === 1 ? "No records yet" : "No views yet"}</span>`}</div>
       </section>`).join("");
     root.innerHTML = `<div class="flow-board"><div class="flow-graph">
       <svg aria-hidden="true"></svg>${lanes}</div>

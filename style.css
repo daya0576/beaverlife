@@ -100,6 +100,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .flow-node:hover,.flow-node:focus-visible,.flow-node[aria-pressed=true]{border-color:var(--ok)}
 .flow-node[aria-pressed=true]{background:color-mix(in srgb,var(--ok) 5%,var(--surface))}
 .flow-node strong,.flow-node>span>span{display:block}
+.flow-extra::before{content:" · "}
 .flow-node strong{font-size:13.5px;font-weight:600}
 .flow-node>span>span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .flow-node>svg,.flow-node .src-icon{flex:none;width:30px;height:30px;border-radius:7px}
@@ -124,7 +125,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .flow-rows .samples[data-type=Archive] :is(th,td):nth-child(4){display:none}
   .flow-graph{flex-direction:column;gap:46px;padding:20px 12px}
   .flow-lane{flex-direction:row;gap:6px;align-items:center}
-  .flow-lane h2{width:5em;text-align:left;font-size:11px;letter-spacing:0}
+  .flow-lane h2{width:6.2em;text-align:left;font-size:11px;letter-spacing:0}
   .flow-stack{flex-direction:row;gap:8px;min-width:0}
   .flow-node{flex:1;min-width:0;flex-direction:column;justify-content:center;text-align:center;padding:10px 4px;gap:4px}
   .flow-node strong{font-size:12px}
@@ -135,9 +136,12 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   .flow-stack{gap:4px}
   .flow-lane{gap:3px}
   .flow-lane h2{font-size:10px}
+  #flow .flow-lane:first-of-type{flex-direction:column;align-items:stretch;gap:8px}
+  #flow .flow-lane:first-of-type h2{width:auto}
+  #flow .flow-extra{display:block}
+  #flow .flow-extra::before{content:none}
   .flow-node{padding-inline:1px}
   .flow-node strong{font-size:11px}
-  .demo-note ~ #tab-flow .flow-lane h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .demo-note ~ #tab-flow [data-node^="raw:"]>span>span{display:none}
 }
 
