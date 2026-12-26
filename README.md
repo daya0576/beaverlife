@@ -2,6 +2,13 @@
 
 Personal data as context for AI agents.
 
+<p>
+  <a href="docs/screenshots/connections.png"><img src="docs/screenshots/connections.png" width="49%" alt="Connections: import progress for WeChat on macOS"></a>
+  <a href="docs/screenshots/statistics.png"><img src="docs/screenshots/statistics.png" width="49%" alt="Statistics: daily activity and record counts by connection"></a>
+  <a href="docs/screenshots/flow.png"><img src="docs/screenshots/flow.png" width="49%" alt="Data flow: from raw archives through normalized records to the search index"></a>
+  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="49%" alt="Home: archive size and imported records by type"></a>
+</p>
+
 ## ADR
 
 | ID | Title | Description |
