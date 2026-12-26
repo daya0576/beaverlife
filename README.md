@@ -1,6 +1,6 @@
 # beaverlife
 
-Personal data as context for AI agents. [Demo](https://699c5076.beaverlife.pages.dev/demo/latest/)
+Personal data as context for AI agents ([Demo](https://699c5076.beaverlife.pages.dev/demo/latest/)).
 
 [![Connections: import progress for WeChat on macOS](docs/screenshots/connections.png)](docs/screenshots/connections.png)
 
