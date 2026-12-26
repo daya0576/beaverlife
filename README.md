@@ -1,8 +1,6 @@
 # beaverlife
 
-Personal data as context for AI agents.
-
-**[Try the live demo](https://beaverlife.pages.dev/demo/latest/)** · Read-only snapshot with real counts and fictional records.
+Personal data as context for AI agents. [Demo](https://beaverlife.pages.dev/demo/latest/)
 
 [![Connections: import progress for WeChat on macOS](docs/screenshots/connections.png)](docs/screenshots/connections.png)
 
