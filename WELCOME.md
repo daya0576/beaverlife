@@ -41,6 +41,7 @@ terminal may need Full Disk Access. Do not change permissions automatically.
 | `imessage` | `~/Library/Messages/chat.db`, including SMS | `-p path=/path/to/chat.db` |
 | `apple-mail` | `~/Library/Mail` | `-p path=/path/to/mailbox` or one EMLX/EML file |
 | `immich` | Visible timeline photos and videos, including places and people | Set `auth set immich url` and `auth set immich api_key` locally first |
+| `web` | One final HTTPS page per connection | `-p url=https://example.org/page`, optionally `-p mode=browser` |
 | `rss` | No default; one connection per RSS or Atom feed | `-p url=https://example.org/feed.xml` (required on start or first import) |
 
 For Immich, confirm library scope and UI access first. Anyone who can reach the
@@ -58,6 +59,15 @@ first. Confirm each local account directory and a short display label with the u
 Run `beaverlife start apple-mail -p path=/path/to/account -p account=Work` once
 per new account, then import and sync by pipeline ID. The label does not filter
 mail. A whole-library import overlaps these directories and cannot be split retroactively.
+
+For web pages, check `beaverlife pipelines --source web` before starting a new
+connection. Use a final URL without secrets or fragments. Public mode archives
+HTML directly without following redirects or running scripts. For a rendered page,
+use `-p mode=browser` and pipe a UTF-8 JSON object containing only the exact
+`url`, `title` and visible main `text` strings to each import or sync. Verify
+the page, not a login screen. Confirm private content scope and UI access first;
+never pass credentials, cookies or authenticated HTML. Changed snapshots are
+permanent and update one searchable document per URL.
 
 For multiple feeds, check `beaverlife pipelines --source rss` first. Run
 `beaverlife start rss -p url=<public-https-feed>` for each new URL, then use

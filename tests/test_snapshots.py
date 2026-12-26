@@ -1,5 +1,6 @@
 from email.message import EmailMessage
-from io import BytesIO
+from io import BytesIO, TextIOWrapper
+import json
 import sqlite3
 from unittest.mock import patch
 
@@ -16,6 +17,67 @@ def kernel(tmp_path):
     register_builtin_extensions(app)
     yield app
     app.close()
+
+
+def test_web_page_revisions_replay_and_url_identity(kernel):
+    url = "https://example.org/profile"
+    first = kernel.start_pipeline("web", {"url": url})["pipeline_id"]
+    second = kernel.start_pipeline("web", {"url": url + "2"})["pipeline_id"]
+    raw = b"<title>A &amp; B</title><nav>Menu</nav><main><h1>Work</h1><p>Original</p></main><footer>Other</footer>"
+    changed = raw.replace(b"Original", b"Updated")
+    with patch("beaverlife.extensions.web._download",
+               side_effect=[(body, "utf-8") for body in (raw, raw, raw + b"<!--nonce-->", changed, raw)]):
+        assert kernel.act(first, "import")["category"] == "idle"
+        assert kernel.act(second, "import")["category"] == "idle"
+        assert kernel.act(first, "sync")["l0_count"] == 1
+        assert kernel.act(first, "sync")["l0_count"] == 2
+        assert len(kernel.call_tool("search", source="web", query="Updated")) == 1
+        assert kernel.act(first, "sync")["l0_count"] == 3
+        assert kernel.act(first, "sync", {"url": url + "3"})["category"] == "failed"
+    duplicate = kernel.start_pipeline("web", {"url": url})["pipeline_id"]
+    with patch("beaverlife.extensions.web._download", return_value=(raw, "utf-8")):
+        assert kernel.act(duplicate, "import")["category"] == "failed"
+    kernel.recompute(force=True)
+    hits = kernel.call_tool("search", source="web", query="Original")
+    assert len(hits) == 2
+    items = [kernel.call_tool("get", id=hit["id"]) for hit in hits]
+    page, = [item for item in items if item["structure"]["url"] == url]
+    assert page["title"] == "A & B"
+    assert page["text"] == "Work\nOriginal"
+    assert len(page["provenance_refs"]) == 3
+
+
+def test_web_browser_clip_requires_matching_page_and_only_visible_fields(kernel):
+    url = "https://example.org/profile"
+    clip = {"url": url, "title": "Profile", "text": "Experience"}
+    target = kernel.start_pipeline("web", {"url": url, "mode": "browser"})["pipeline_id"]
+    for extra in ({"url": url + "/authwall"}, {"title": "Sign in"}, {"text": " "}, {"cookie": "no"}):
+        with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps(clip | extra).encode()))):
+            assert kernel.act(target, "import")["category"] == "failed"
+            assert kernel.store.count_l0("web") == 0
+            kernel.act(target, "resume")
+    with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps(clip).encode()))):
+        assert kernel.act(target, "import")["category"] == "idle"
+    assert "Experience" not in str(kernel.status(target)["data"])
+    assert len(kernel.call_tool("search", source="web", query="Experience")) == 1
+
+
+def test_web_rejects_credentials_redirects_and_empty_shells(kernel):
+    with pytest.raises(IngestionError):
+        kernel.start_pipeline("web", {"url": "https://user:secret@example.org/"})
+    target = kernel.start_pipeline("web", {"url": "https://example.org/"})["pipeline_id"]
+    with patch("beaverlife.extensions.web.HTTPSConnection") as conn:
+        response = conn.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 302
+        assert kernel.act(target, "import")["category"] == "failed"
+        response.read.assert_not_called()
+        kernel.act(target, "resume")
+        response.status = 200
+        response.headers.get_content_type.return_value = "text/html"
+        response.headers.get_content_charset.return_value = None
+        response.read.return_value = b"<title>Loading</title><script>private</script>"
+        assert kernel.act(target, "import")["category"] == "failed"
+        assert kernel.store.count_l0("web") == 0
 
 
 def test_messages_snapshot_includes_wal_and_attributed_text(kernel, tmp_path):

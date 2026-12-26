@@ -308,6 +308,17 @@ def render_welcome_markdown(
             ]
         )
 
+    if src_id == "web":
+        lines.extend([
+            "Check existing pages first. Use one connection per final HTTPS URL without secrets or fragments. "
+            "Public mode stores the original HTML; it does not follow redirects or run scripts.",
+            "For a rendered page use `-p mode=browser`. Confirm the scope and UI access before importing private "
+            "content. Have the user log in locally if needed. Verify the final URL and main content, then pipe "
+            "only a UTF-8 JSON object with string fields `url`, `title`, `text` to import or sync on stdin. "
+            "Never send cookies, credentials, private HTML or login screens. Snapshots are permanent.",
+            "",
+        ])
+
     if src_id == "immich":
         lines.extend([
             "Confirm the timeline library scope and UI access before importing. Metadata snapshots are permanent; "
@@ -328,6 +339,7 @@ def render_welcome_markdown(
             f"{cli_cmd} start {src_id}" + {
                 "wechat": " [-p mode=history|live]",
                 "rss": " -p url=<public-https-feed>",
+                "web": " -p url=<https-page> [-p mode=browser]",
             }.get(src_id, ""),
             f"{cli_cmd} status <pipeline_id>",
             f"{cli_cmd} act <pipeline_id> <action> [-p key=value]",
