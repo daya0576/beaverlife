@@ -25,6 +25,16 @@ Personal data as context for AI agents. [Demo](https://699c5076.beaverlife.pages
 
 </details>
 
+## Quick Start
+
+Paste this into your own coding agent (Claude Code, Codex, Pi, or Cursor) on the machine where you keep your data:
+
+> Help me set up https://github.com/daya0576/beaverlife. Read `WELCOME.md` in the repo first. Ask me where to store the archive and what to import. Wait for my confirmation before importing, then show me how to search the results.
+
+Once the import finishes, ask your agent a question like “When did we last discuss the quarterly report?”
+
+To check import progress in your browser, run `uv run beaverlife ui --open` from the repo.
+
 ## ADR
 
 | ID | Title | Description |
@@ -38,17 +48,6 @@ Personal data as context for AI agents. [Demo](https://699c5076.beaverlife.pages
 | 0007 | [Self-Evolution](docs/adr/en/0007-self-evolution-agent-issue.md) | Agents suggest an issue for any problem or user complaint via injected context. |
 | 0008 | [Static Web UI](docs/adr/en/0008-static-web-ui.md) | A native browser frontend and Python JSON API ship together without a frontend build step. |
 | 0009 | [Static Demo](docs/adr/en/0009-static-demo.md) | The public demo uses real counts, fictional records and no personal API. |
-
-## Quick Start
-
-```bash
-uv run beaverlife ui --open
-# Or initialize storage and inspect via CLI:
-uv run beaverlife init "/path/to/data"
-uv run beaverlife welcome
-uv run beaverlife status wechat
-uv run beaverlife search "report"
-```
 
 ## Build ADR Site
 
