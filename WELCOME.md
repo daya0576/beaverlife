@@ -1,11 +1,18 @@
-# beaverlife — Agent Onboarding Guide
+# Install beaverlife with your coding agent
 
-> For AI agents (Claude Code, Pi, Codex, Cursor): read this file end-to-end before running commands. Guide the user concisely in their language, pause whenever human action or confirmation is needed, and never ask for passwords or API keys in chat.
+This guide helps an agent install beaverlife locally and make a first archive searchable. No checkout is required.
+
+For agents: read the full guide before running commands. If the user sent only this link, ask whether they want to install beaverlife on this machine and set up their first archive. Use their language, pause for required confirmations, and never ask for passwords or API keys in chat.
 
 ## Step 1 — Install & First-Run Storage Initialization
 
-1. Check whether `beaverlife` is installed (`command -v beaverlife`). If missing, install it from this repository (`uv tool install .` or `uv sync`).
-2. Run `beaverlife welcome --json` and inspect `"initialized"`.
+1. Check `command -v beaverlife`. Reuse an existing installation. Otherwise, check for [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. If either is missing, help the user install it with their approval. Install beaverlife from any directory:
+
+   ```bash
+   uv tool install git+https://github.com/daya0576/beaverlife.git
+   ```
+
+2. Verify the installation with `beaverlife welcome --json` and inspect `"initialized"`. If the executable is not on PATH, use `"$(uv tool dir --bin)/beaverlife"` for this and subsequent commands. If the user only requested installation, report success and stop here.
 3. **If `"initialized": false` (first run):**
    - Check available disk space and mounted external drives (`df -h`; check `/Volumes` on macOS or `/mnt` on Linux).
    - Explain briefly to the user that raw `L0` archives (especially WeChat backups) are preserved permanently and can reach tens of GBs, show free space on internal disk vs any mounted external SSD, and ask them to confirm a storage folder `<data_dir>`.
@@ -17,7 +24,7 @@ beaverlife init "<data_dir>"
 
 ## Step 2 — Drive Ingestion State Machine
 
-For the data source the user wants to import (for example `wechat`):
+Ask which source the user wants to import and confirm the scope before reading private data. For the chosen source (for example `wechat`):
 
 ```bash
 beaverlife status <source>

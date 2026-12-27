@@ -27,13 +27,11 @@ Personal data as context for AI agents. [Demo](https://699c5076.beaverlife.pages
 
 ## Quick Start
 
-Paste this into your own coding agent (Claude Code, Codex, Pi, or Cursor) on the machine where you keep your data:
+Send this link to your coding agent (Claude Code, Codex, Pi, or Cursor) on the machine where you keep your data:
 
-> Help me set up https://github.com/daya0576/beaverlife. Read `WELCOME.md` in the repo first. Ask me where to store the archive and what to import. Wait for my confirmation before importing, then show me how to search the results.
+https://raw.githubusercontent.com/daya0576/beaverlife/main/WELCOME.md
 
-Once the import finishes, ask your agent a question like “When did we last discuss the quarterly report?”
-
-To check import progress in your browser, run `uv run beaverlife ui --open` from the repo.
+Your agent will guide you through installation and ask what to import and where to store it. Then ask a question like “When did we last discuss the quarterly report?”
 
 ## ADR
 
