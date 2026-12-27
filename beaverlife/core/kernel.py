@@ -14,6 +14,7 @@ from beaverlife.core.extension import (
     ActionSpec,
     BaseExtension,
     IngestionError,
+    LiveQuery,
     SourceContext,
     SourceExtension,
     StateView,
@@ -295,12 +296,15 @@ class Kernel:
             pipeline_refs=pipeline_refs,
         )
 
-    def _make_transform_ctx(self, source: str, ext: TransformExtension) -> TransformContext:
+    def _make_transform_ctx(
+        self, source: str, ext: TransformExtension, active_refs: Iterable[str] | None = None,
+    ) -> TransformContext:
         return TransformContext(
             source=source,
             extension_name=ext.name,
             extension_version=ext.version,
             store=self.store,
+            active_refs=active_refs,
         )
 
     def _make_view_ctx(self, view_name: str, ext: ViewExtension, *, reset: bool = False) -> ViewContext:
@@ -333,7 +337,26 @@ class Kernel:
             allowed_primitive_types=allowed_types,
             store=self.store,
             blob_resolver=self.resolve_blob,
+            live_reader=self._read_live,
         )
+
+    def _read_live(self, source: str, query: LiveQuery):
+        # Never accept a path from the query, or fall back to an unapproved default library.
+        self._require_source(source)
+        refs = {ref for row in self.store.list_pipelines(source=source)
+                if row.state == "done" and row.category == "idle" for ref in row.l0_refs}
+        found = False
+        for transform in self._transforms_by_source.get(source, []):
+            if type(transform).read_live is TransformExtension.read_live:
+                continue
+            ctx = self._make_transform_ctx(source, transform)
+            for record in ctx.l0_records():
+                if (record.ref in refs and record.external_uri
+                        and self.store.is_l0_processed(transform.name, record.ref, transform.version)):
+                    found = True
+                    yield from transform.read_live(record, query, ctx)
+        if not found:
+            raise ValidationError("Live access needs a successfully synced reference for this source")
 
     # --- Blob Delegation ---
 
@@ -621,6 +644,7 @@ class Kernel:
                     continue
                 flow: dict[str, Any] = {
                     "count": len(refs),
+                    "references": sum(archives[r]["is_reference"] for r in refs),
                     "bytes": sum(archives[r]["size_bytes"] or 0 for r in refs),
                     "latest": max(archives[r]["captured_at"] for r in refs),
                 }
@@ -806,9 +830,12 @@ class Kernel:
                 with self.store.transaction():
                     prev_ver = self.store.get_extension_version(t_ext.name)
                     if prev_ver is not None and prev_ver != t_ext.version:
-                        self.store.delete_l1_by_extension(t_ext.name)
-                    t_ctx = self._make_transform_ctx(source, t_ext)
+                        self.store.reset_transform(t_ext.name, source)
+                    t_ctx = self._make_transform_ctx(source, t_ext, row.l0_refs if prev_ver == t_ext.version else None)
                     t_ext.run(t_ctx)
+                if t_ctx.stats:
+                    row.data["stats"] = t_ctx.stats
+                    self.store.save_pipeline(row)
                 self.store.record_extension_run(t_ext.name, t_ext.version)
             except Exception as exc:
                 self._record_failure(
@@ -926,7 +953,7 @@ class Kernel:
                 recorded = self.store.get_extension_version(t_ext.name)
                 if force or recorded != t_ext.version:
                     with self.store.transaction():
-                        self.store.delete_l1_by_extension(t_ext.name)
+                        self.store.reset_transform(t_ext.name, source)
                         t_ext.run(self._make_transform_ctx(source, t_ext))
                     self.store.record_extension_run(t_ext.name, t_ext.version)
                     reran_transforms.append(f"{t_ext.name}@{t_ext.version}")
@@ -968,8 +995,15 @@ class Kernel:
     def call_tool(self, tool_name: str, **kwargs: Any) -> Any:
         if tool_name not in self._tools:
             raise ValidationError(f"Unknown consumption tool: {tool_name!r}")
-        # Ensure any view whose version changed or has not yet materialized is ready
-        self.recompute(force=False)
+        # A live read (including get on a not-yet-ingested ID) must never rebuild the index.
+        live = kwargs.get("live") is True
+        if tool_name == "get" and not live and isinstance(kwargs.get("id"), str):
+            source = kwargs["id"].partition(":")[0]
+            if any(type(t).read_live is not TransformExtension.read_live
+                   for t in self._transforms_by_source.get(source, [])):
+                live = self.store.get_l1(kwargs["id"]) is None
+        if not live:
+            self.recompute(force=False)
         view_name, fn = self._tools[tool_name]
         v_ext = self._views[view_name]
         v_ctx = self._make_view_ctx(view_name, v_ext, reset=False)

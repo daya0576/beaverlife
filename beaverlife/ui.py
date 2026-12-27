@@ -187,6 +187,7 @@ def build_snapshot(
             "config_path": str(res.config_path),
             "totals": {
                 "l0_archives": 0,
+                "l0_references": 0,
                 "l0_bytes": 0,
                 "l1_records": 0,
                 "l1_by_type": {},
@@ -198,6 +199,7 @@ def build_snapshot(
     kernel = Kernel(home=res.home, read_only=read_only)
     try:
         register_builtin_extensions(kernel)
+        references = kernel.store.count_references()
         counts = counts_cache.get(kernel.store) if counts_cache else kernel.store.count_l1_by_source()
         totals: Counter[str] = Counter()
         for by_type in counts.values():
@@ -214,7 +216,8 @@ def build_snapshot(
             "home": str(kernel.home),
             "config_path": str(res.config_path),
             "totals": {
-                "l0_archives": kernel.store.count_l0(),
+                "l0_archives": kernel.store.count_l0() - references,
+                "l0_references": references,
                 "l0_bytes": kernel.store.sum_l0_bytes(),
                 "l1_records": totals.total(),
                 "l1_by_type": dict(totals),
@@ -277,7 +280,8 @@ def render_welcome_markdown(
         lines.extend(
             [
                 f"**Status:** Storage is initialized at `{snapshot['home']}` "
-                f"({totals['l0_archives']} L0 archives, {totals['l1_records']} L1 records). "
+                f"({totals['l0_archives']} L0 archives, {totals['l0_references']} references, "
+                f"{totals['l1_records']} L1 records). "
                 f"Verify `{cli_cmd} welcome --json` on your local machine; if `initialized` is `false` locally, inspect disk space (`df -h`), ask the user to choose `<data_dir>`, and run `{cli_cmd} init \"<data_dir>\"` first.",
             ]
         )
@@ -307,6 +311,15 @@ def render_welcome_markdown(
                 "",
             ]
         )
+
+    if src_id in ("apple-mail", "imessage"):
+        lines.extend([
+            "Confirm local access, source scope and UI visibility first. Import and sync reference the original "
+            "library instead of copying it. Normalized records persist, but deleted originals cannot be replayed. "
+            "To query current local data without syncing, use "
+            f"`{cli_cmd} search --source {src_id} --live` (default: last 24 hours).",
+            "",
+        ])
 
     if src_id == "web":
         lines.extend([

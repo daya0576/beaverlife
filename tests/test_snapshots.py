@@ -80,7 +80,7 @@ def test_web_rejects_credentials_redirects_and_empty_shells(kernel):
         assert kernel.store.count_l0("web") == 0
 
 
-def test_messages_snapshot_includes_wal_and_attributed_text(kernel, tmp_path):
+def test_messages_reference_includes_wal_and_attributed_text(kernel, tmp_path):
     path = tmp_path / "chat.db"
     db = sqlite3.connect(path)
     db.executescript('''
@@ -110,8 +110,12 @@ def test_messages_snapshot_includes_wal_and_attributed_text(kernel, tmp_path):
         assert kernel.act(result["pipeline_id"], "sync")["l0_count"] == 1
     finally:
         db.close()
+    record, = kernel.store.list_l0("imessage")
+    assert record.external_uri == path.resolve().as_uri() and not record.blob_relpath
     path.unlink()
-    kernel.recompute(force=True)
+    with pytest.raises(IngestionError, match="unavailable"):
+        kernel.recompute(force=True)
+    # An offline reference must not erase previously indexed messages.
     hit = kernel.call_tool("search", query="typedstream", source="imessage")[0]
     item = kernel.call_tool("get", id=hit["id"])
     assert item["time"] == "2023-03-08T20:26:41+00:00"
@@ -139,8 +143,8 @@ def test_mail_incremental_emlx_and_mime_attachment(kernel, tmp_path):
     assert kernel.act(pipeline, "import")["category"] == "idle"
     assert kernel.act(pipeline, "sync")["data"]["stats"]["added"] == 0
     (folder / "reply.eml").write_bytes(b"From: bob@example.org\nReferences: <abc@example.org>\n\nReply")
-    assert kernel.act(pipeline, "sync")["l0_count"] == 2
-    message.unlink()
+    assert kernel.act(pipeline, "sync")["l0_count"] == 1
+    assert not list(kernel.store.l0_blobs_dir.iterdir())
     kernel.recompute(force=True)
     hits = kernel.call_tool("search", query="outlook", source="apple-mail")
     item = kernel.call_tool("get", id=hits[0]["id"])
@@ -148,6 +152,11 @@ def test_mail_incremental_emlx_and_mime_attachment(kernel, tmp_path):
     assert item["body"] == "Résumé\n\nForecast & outlook"
     assert len(item["thread_context"]) == 2
     assert kernel.call_tool("get", id=item["attachment_refs"][0], include_binary=True)["binary"] == b"abc"
+    message.unlink()
+    kernel.recompute(force=True)
+    assert kernel.store.get_l1(item["id"]) is not None
+    with pytest.raises(IngestionError, match="moved or changed"):
+        kernel.call_tool("get", id=item["attachment_refs"][0], include_binary=True)
 
 
 def test_mail_accounts_track_shared_messages_independently(kernel, tmp_path):

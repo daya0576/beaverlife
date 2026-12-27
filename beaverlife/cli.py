@@ -56,12 +56,13 @@ def _build_welcome_payload(home_override: Path | str | None = None) -> dict[str,
             "act": "beaverlife act <pipeline_id_or_source> <action> [-p key=value]",
             "inspect": "beaverlife inspect <pipeline_id_or_source>",
             "auth": "beaverlife auth set <source> <key>",
-            "search": 'beaverlife search "<query>" [--type Message|Document|Media|Entity] [--source <src>] [--entity <name>] [--since <iso>] [--until <iso>]',
-            "get": 'beaverlife get "<id>" [--context 3] [--raw]',
+            "search": 'beaverlife search "<query>" [--type Message|Document|Media|Entity] [--source <src>] [--live] [--entity <name>] [--since <iso>] [--until <iso>]',
+            "get": 'beaverlife get "<id>" [--context 3] [--live] [--raw]',
         },
         "agent_rules": [
             "First Run & Ingestion: if `initialized` is false, inspect free disk space / external SSDs, ask the user to choose `<data_dir>`, and run `beaverlife init <data_dir>` first. Then inspect `beaverlife status <source>`, follow `hint` to guide the user in natural language, never accept or pass passwords/API keys in chat (ask the user to run `beaverlife auth set <source> <key>` locally), and execute only actions listed in `actions`.",
-            "Consumption: retrieve in two steps — `beaverlife search` for stable IDs and snippets, then `beaverlife get <id>` for full content, thread context, or materialized `blob_path`.",
+            "Consumption: use `beaverlife search` for stable IDs and snippets, then `beaverlife get <id>` for full content, thread context, or materialized `blob_path`. "
+            "For current local data, use search --live --source imessage or apple-mail (default: last 24 hours) and get --live.",
             "Self-Evolution (ADR-0007): on any failure, data defect, unknown format, slow query, missing capability, or user complaint (quote exact user words), do NOT modify code directly. Propose creating a GitHub issue; once the user agrees, deduplicate against existing issues and include Type, Symptom, sanitized Sample from `beaverlife inspect <source>`, and Scope (extension + version).",
         ],
     }
@@ -77,7 +78,8 @@ def _format_welcome_text(payload: dict[str, Any]) -> str:
     lines = [
         f"beaverlife v{payload['version']}",
         home_line,
-        f"Data: {totals['l0_archives']} L0 archives, {totals['l1_records']} L1 records",
+        f"Data: {totals['l0_archives']} L0 archives, {totals['l0_references']} references, "
+        f"{totals['l1_records']} L1 records",
         "",
         "Sources:",
     ]
@@ -103,6 +105,7 @@ def _format_welcome_text(payload: dict[str, Any]) -> str:
             "  beaverlife inspect <source>                Show failure details and sanitized sample",
             "  beaverlife auth set <source> <key>         Store credentials locally (never pass secrets via agent)",
             '  beaverlife search "<query>" [filters]      Search personal context (returns stable IDs + snippets)',
+            '  beaverlife search --live --source <source> Read recent messages directly without syncing',
             '  beaverlife get "<id>" [--context 3]        Read full record, thread context, or binary blob_path',
             "",
             "Agent Rules:",
@@ -175,6 +178,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("query", nargs="?", default="", help="Search query text")
     p_search.add_argument("--type", choices=["Message", "Document", "Media", "Entity"], help="Filter by primitive type")
     p_search.add_argument("--source", help="Filter by source name")
+    p_search.add_argument("--live", action="store_true",
+                          help="Read synced imessage or apple-mail references directly (default: last 24h)")
     p_search.add_argument("--entity", help="Filter by entity name, alias, or account")
     p_search.add_argument("--since", help="Filter items at or after ISO timestamp")
     p_search.add_argument("--until", help="Filter items at or before ISO timestamp")
@@ -183,6 +188,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("get", help="Fetch full normalized item, thread context, or binary asset by ID")
     p_get.add_argument("id", help="Stable primitive ID returned by search")
     p_get.add_argument("--context", type=int, default=3, help="Surrounding thread messages to include (default: 3)")
+    p_get.add_argument("--live", action="store_true", help="Read the current item directly, even if stored")
     p_get.add_argument("--raw", action="store_true", help="Write raw binary asset bytes directly to stdout")
 
     p_auth = sub.add_parser("auth", help="Out-of-band local credential management (never pass secrets via agent)")
@@ -254,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
                 server.server_close()
             return 0
 
-        kernel = Kernel(home=home_override)
+        kernel = Kernel(home=home_override, read_only=getattr(args, "live", False))
         try:
             register_builtin_extensions(kernel)
 
@@ -298,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
                 results = kernel.call_tool(
                     "search",
                     query=args.query,
+                    live=args.live,
                     type=args.type,
                     source=args.source,
                     entity=args.entity,
@@ -314,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
                         "get",
                         id=args.id,
                         context_messages=0,
+                        live=args.live,
                         include_binary=True,
                         cache_binary=False,
                     )
@@ -328,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
                     "get",
                     id=args.id,
                     context_messages=args.context,
+                    live=args.live,
                     include_binary=False,
                     cache_binary=True,
                 )

@@ -139,6 +139,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
   #flow .flow-lane:first-of-type{flex-direction:column;align-items:stretch;gap:8px}
   #flow .flow-lane:first-of-type h2{width:auto}
   #flow .flow-extra{display:block}
+  #flow [data-node^="raw:"] :is(strong,span){font-size:10px;letter-spacing:-.02em}
   #flow .flow-extra::before{content:none}
   .flow-node{padding-inline:1px}
   .flow-node strong{font-size:11px}

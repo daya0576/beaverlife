@@ -83,10 +83,18 @@ pipeline for different feeds.
 
 Start a pipeline with `beaverlife start <source>`, run `beaverlife act <pipeline-id> import`,
 and later `beaverlife act <pipeline-id> sync` on demand. These are not background
-subscriptions. Messages snapshots include attachment metadata, not external files.
-Mail archives include embedded MIME attachments, not detached files or remote content.
-Each changed Messages database or feed produces a new snapshot; Mail stores only new
-file contents. Existing records are updated by stable ID, not removed on source deletion.
+subscriptions. Messages and Apple Mail use one local reference per library or mailbox.
+Syncing an older connection adds the reference without deleting previous archives.
+Messages reads new rows and attachment metadata; Mail reads new or changed local
+files, including embedded MIME attachments. Normalized records persist, but a
+reference cannot restore an original after it changes or disappears.
+
+For recent messages on this Mac, use `beaverlife search --live --source imessage`
+or `--source apple-mail`. The default window is 24 hours; use ISO timestamps with
+`--since` and `--until` to narrow it. Search sees only locally available content,
+not remote or undownloaded bodies. It does not sync or update the index.
+`get <id>` looks up a missing record live; use `get <id> --live` to bypass an older
+stored version. Use `--raw` only when the user requests attachment bytes.
 
 ## Step 3 — Verify & Optional Discovery Pointer
 

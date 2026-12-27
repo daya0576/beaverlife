@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -193,6 +194,15 @@ class SourceContext:
         return record
 
 
+@dataclass(frozen=True, slots=True)
+class LiveQuery:
+    """Read an interval or a single stable ID from an imported reference."""
+    since: datetime | None = None
+    until: datetime | None = None
+    id: str | None = None
+    context: int = 0
+
+
 class TransformContext:
     """Scoped context for L0:<name> -> L1 extensions (no credential access)."""
 
@@ -203,7 +213,10 @@ class TransformContext:
         extension_name: str,
         extension_version: str,
         store: Store,
+        active_refs: Iterable[str] | None = None,
     ) -> None:
+        self.active_refs = None if active_refs is None else frozenset(active_refs)
+        self.stats: dict[str, int] = {}
         self.source = source
         self.extension_name = extension_name
         self.extension_version = extension_version
@@ -217,6 +230,16 @@ class TransformContext:
 
     def l0_records(self) -> list[L0Record]:
         return self._store.list_l0(self.source)
+
+    def checkpoint(self, record: L0Record) -> dict[str, Any]:
+        if record.source != self.source:
+            raise ValidationError("Cross-source checkpoint access denied")
+        return self._store.reference_checkpoint(record.ref)
+
+    def save_checkpoint(self, record: L0Record, state: dict[str, Any]) -> None:
+        if record.source != self.source:
+            raise ValidationError("Cross-source checkpoint access denied")
+        self._store.save_reference_checkpoint(record.ref, state)
 
     def unprocessed_l0_records(self) -> list[L0Record]:
         return [
@@ -245,7 +268,7 @@ class TransformContext:
             extension_version=self.extension_version,
         )
 
-    def put_l1_batch(self, items: Iterable[Primitive]) -> None:
+    def put_l1_batch(self, items: Iterable[Primitive], *, keep_first_message: bool = False) -> None:
         def checked() -> Iterator[Primitive]:
             for item in items:
                 if item.source != self.source:
@@ -257,6 +280,7 @@ class TransformContext:
 
         self._store.put_l1_batch(
             checked(),
+            keep_first_message=keep_first_message,
             extension_name=self.extension_name,
             extension_version=self.extension_version,
         )
@@ -274,6 +298,7 @@ class ViewContext:
         allowed_primitive_types: set[PrimitiveType] | None,
         store: Store,
         blob_resolver: Callable[[str], tuple[bytes, str]],
+        live_reader: Callable[[str, LiveQuery], Iterable[Primitive]] | None = None,
     ) -> None:
         self.view_name = view_name
         self.view_dir = view_dir
@@ -281,6 +306,16 @@ class ViewContext:
         self._allowed_types = allowed_primitive_types
         self._store = store
         self._blob_resolver = blob_resolver
+        self._live_reader = live_reader
+
+    def iter_live(self, source: str, query: LiveQuery) -> Iterator[Primitive]:
+        if self._live_reader is None:
+            raise ValidationError("Live access is unavailable")
+        for item in self._live_reader(source, query):
+            if item.source != source:
+                raise ValidationError("Cross-source live read denied")
+            if self._allowed_types is None or item.type in self._allowed_types:
+                yield item
 
     def upstream_view_dir(self, view_name: str) -> Path:
         if view_name not in self._upstream_view_dirs:
@@ -388,6 +423,9 @@ class SourceExtension(BaseExtension):
 
 class TransformExtension(BaseExtension):
     """Pure L0:<name> -> L1 normalizer extension."""
+
+    def read_live(self, record: L0Record, query: LiveQuery, ctx: TransformContext) -> Iterable[Primitive]:
+        raise ValidationError("This source does not support live reads")
 
     def run(self, ctx: TransformContext) -> None:
         raise NotImplementedError

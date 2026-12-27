@@ -20,6 +20,16 @@ function rawId(pipe) {
   return `raw:${pipe.pipeline_id}:${pipe.platform}`;
 }
 
+function rawCounts(feed) {
+  const refs = feed.references || 0;
+  const archives = feed.count - refs;
+  const count = (n, unit) => countHtml(n) + " " + unit + (n === 1 ? "" : "s");
+  return [
+    refs && (refs === 1 ? "Reference" : count(refs, "reference")),
+    archives && count(archives, "archive")
+  ].filter(Boolean).join(" · ");
+}
+
 function inputsFor(src, connections) {
   const inputs = connections.filter(p => p.source === src.source && p.flow).map(p => ({
     id: rawId(p), platform: p.platform, name: p.title, ...p.flow,
@@ -36,6 +46,7 @@ function inputsFor(src, connections) {
     };
     feed.query.append("kind", archive.kind || "");
     feed.count += archive.count;
+    if (archive.kind === "reference") feed.references = (feed.references || 0) + archive.count;
     feed.bytes += archive.bytes;
     unlinked.set(platform, feed);
   }
@@ -55,12 +66,14 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const title = platform && !inline ? `${name} · ${platform}` : name;
       const extra = text => `<span class="flow-extra">${esc(text)}</span>`;
       const size = feed.bytes ? extra(fmtBytes(feed.bytes)) : "";
-      const count = countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
+      const count = rawCounts(feed);
+      const note = feed.references === 1 && feed.count > 1
+        ? "Reference<br>" + rawCounts({ count: feed.count - 1 }) : count;
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
         label: [name, platform].filter(Boolean).join(" · "),
         heading: esc(name) + (platform && !inline ? extra(platform) : ""),
-        note: count + size, total: feed.count,
+        note: note + size, total: feed.count, summary: count,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -167,7 +180,7 @@ export function dataFlow(root, options) {
     const { signal } = pending;
     const query = new URLSearchParams(scope);
     query.set("type", type);
-    const items = type === "Archive" ? "archives" : "records";
+    const items = type === "Archive" ? "inputs" : "records";
     body.textContent = `Loading ${items}…`;
     try {
       const rows = await options.getJson("/api/flow?" + query, { signal });
@@ -207,8 +220,7 @@ export function dataFlow(root, options) {
     const refresh = () => {
       const input = nodes.get(connection);
       const total = input?.counts[node.type] ?? node.total;
-      const unit = archive ? "archive" : "record";
-      const count = `${countHtml(total)} ${unit}${total === 1 ? "" : "s"}`;
+      const count = archive ? node.summary : countHtml(total) + (total === 1 ? " record" : " records");
       detail.querySelector(".flow-heading span").innerHTML = total > 10 ? `Latest 10 of ${count}` : count;
       loadRows(body, node.type, node.query || input?.query || all);
     };

@@ -19,7 +19,7 @@ Externally, each `source:<name>` entry point is exposed as one cohesive ingestio
 | `list` | List ingestion sources and their current states |
 | `status` | Show current state, progress, hint for guidance, and allowed next actions |
 | `act` | Execute an allowed action on the current state, or `resume` from failure |
-| `inspect` | Show failure stage, extension version, reason, and sanitized samples |
+| `inspect` | Show failure or degradation diagnostics (extension, version, reason, coverage stats, and sanitized samples) |
 
 ## Standard State Categories
 

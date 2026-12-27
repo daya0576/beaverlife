@@ -8,7 +8,7 @@ Parsing, transcription and recognition improve every year; today's results may b
 
 ## Decision
 
-Raw data is kept forever, normalized data can be rebuilt, and views are generated flexibly on demand.
+Archives are permanent. A [source reference](0010-l0-references-and-live-queries.md) can be read without copying the original, but cannot restore a version the source no longer retains.
 
 | Layer | Contents | Mutability |
 |---|---|---|
@@ -16,7 +16,7 @@ Raw data is kept forever, normalized data can be rebuilt, and views are generate
 | L1 Normalized | the 4 primitives ([ADR-0001](0001-minimal-canonical-primitives.md)), deduplicated by deterministic ID while accumulating L0 provenance refs | rebuildable |
 | View | search index, entity merging, timelines, health metrics, etc. | added, rebuilt or dropped on demand |
 
-Ongoing data does not use a separate live pipeline; it is appended to L0 as incremental entries. Full history packages and daily incremental packages share the same shape and record their covered time range in metadata so the next sync knows where to continue. Adjacent ranges may overlap roughly; routine syncs parse only new L0 entries and rely on deterministic ID deduplication in L1.
+Archive-based ingestion appends incremental entries to L0. Full history packages and daily incremental packages share the same shape and record their covered time range in metadata so the next sync knows where to continue. Adjacent ranges may overlap roughly; routine syncs parse only new L0 entries and rely on deterministic ID deduplication in L1.
 
 Views are not a single fixed layer: any number of derived views may be generated from L1 or from other views, each declaring its own output structure and lifecycle.
 

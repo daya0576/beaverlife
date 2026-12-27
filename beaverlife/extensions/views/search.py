@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import sqlite3
 from typing import Any
 
-from beaverlife.core.extension import ViewContext, ViewExtension, tool
+from beaverlife.core.extension import LiveQuery, ViewContext, ViewExtension, tool
 from beaverlife.core.models import (
     Document,
     Entity,
@@ -114,6 +116,13 @@ def _extract_indexable_fields(
     return "", entities
 
 
+def _instant(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        raise ValidationError("Expected an ISO timestamp for live search") from None
+
+
 class SearchView(ViewExtension):
     """Default v1 search view exposing two-step search and get tools."""
 
@@ -136,73 +145,61 @@ class SearchView(ViewExtension):
                 entity_labels[ent.id] = [x for x in labels if x]
                 entity_labels[ent.account] = [x for x in labels if x]
 
-        conn = self._open_db(ctx)
-        try:
-            conn.execute("PRAGMA synchronous=NORMAL")
-            with conn:
-                conn.executescript(
-                    """
-                    DROP TABLE IF EXISTS search_items;
-                    DROP TABLE IF EXISTS search_fts;
-                    CREATE TABLE search_items (
-                        rowid INTEGER PRIMARY KEY,
-                        id TEXT NOT NULL UNIQUE,
-                        type TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        time TEXT,
-                        entities_lower TEXT NOT NULL,
-                        display_text TEXT NOT NULL
-                    );
-                    CREATE VIRTUAL TABLE search_fts USING fts5(
-                        seg_text,
-                        content='',
-                        tokenize='unicode61'
-                    );
-                    """
-                )
-                item_batch: list[tuple[Any, ...]] = []
-                fts_batch: list[tuple[int, str]] = []
-                next_rowid = 1
+        with closing(self._open_db(ctx)) as conn:
+            self._build(conn, ctx.iter_l1(ordered=False), entity_labels)
 
-                for item in ctx.iter_l1(ordered=False):
-                    display_text, ent_tokens = _extract_indexable_fields(item, entity_labels)
-                    extra_blob = display_text
-                    if isinstance(item, Document) and item.structure:
-                        extra_blob = f"{display_text} {json.dumps(item.structure, ensure_ascii=False)}"
-                    elif isinstance(item, Message):
-                        extra_blob = f"{display_text} {' '.join(ent_tokens)} {item.thread}"
+    @staticmethod
+    def _build(conn, items, entity_labels):
+        conn.execute("PRAGMA synchronous=NORMAL")
+        with conn:
+            conn.executescript(
+                """
+                DROP TABLE IF EXISTS search_items;
+                DROP TABLE IF EXISTS search_fts;
+                CREATE TABLE search_items (
+                    rowid INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL UNIQUE,
+                    type TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    time TEXT,
+                    entities_lower TEXT NOT NULL,
+                    display_text TEXT NOT NULL
+                );
+                CREATE VIRTUAL TABLE search_fts USING fts5(
+                    seg_text,
+                    content='',
+                    tokenize='unicode61'
+                );
+                """
+            )
+            item_batch: list[tuple[Any, ...]] = []
+            fts_batch: list[tuple[int, str]] = []
+            next_rowid = 1
 
-                    rid = next_rowid
-                    next_rowid += 1
-                    item_batch.append(
-                        (
-                            rid,
-                            item.id,
-                            item.type,
-                            item.source,
-                            item.time,
-                            "\n".join(t.lower() for t in ent_tokens),
-                            display_text,
-                        )
+            for item in items:
+                display_text, ent_tokens = _extract_indexable_fields(item, entity_labels)
+                extra_blob = display_text
+                if isinstance(item, Document) and item.structure:
+                    extra_blob = f"{display_text} {json.dumps(item.structure, ensure_ascii=False)}"
+                elif isinstance(item, Message):
+                    extra_blob = f"{display_text} {' '.join(ent_tokens)} {item.thread}"
+
+                rid = next_rowid
+                next_rowid += 1
+                item_batch.append(
+                    (
+                        rid,
+                        item.id,
+                        item.type,
+                        item.source,
+                        item.time,
+                        "\n".join(t.lower() for t in ent_tokens),
+                        display_text,
                     )
-                    fts_batch.append((rid, segment_for_index(extra_blob)))
+                )
+                fts_batch.append((rid, segment_for_index(extra_blob)))
 
-                    if len(item_batch) >= 5000:
-                        conn.executemany(
-                            """
-                            INSERT INTO search_items (rowid, id, type, source, time, entities_lower, display_text)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            item_batch,
-                        )
-                        conn.executemany(
-                            "INSERT INTO search_fts (rowid, seg_text) VALUES (?, ?)",
-                            fts_batch,
-                        )
-                        item_batch.clear()
-                        fts_batch.clear()
-
-                if item_batch:
+                if len(item_batch) >= 5000:
                     conn.executemany(
                         """
                         INSERT INTO search_items (rowid, id, type, source, time, entities_lower, display_text)
@@ -214,16 +211,29 @@ class SearchView(ViewExtension):
                         "INSERT INTO search_fts (rowid, seg_text) VALUES (?, ?)",
                         fts_batch,
                     )
+                    item_batch.clear()
+                    fts_batch.clear()
 
-                conn.executescript(
+            if item_batch:
+                conn.executemany(
                     """
-                    CREATE INDEX idx_search_type ON search_items(type);
-                    CREATE INDEX idx_search_source ON search_items(source);
-                    CREATE INDEX idx_search_time ON search_items(time);
-                    """
+                    INSERT INTO search_items (rowid, id, type, source, time, entities_lower, display_text)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    item_batch,
                 )
-        finally:
-            conn.close()
+                conn.executemany(
+                    "INSERT INTO search_fts (rowid, seg_text) VALUES (?, ?)",
+                    fts_batch,
+                )
+
+            conn.executescript(
+                """
+                CREATE INDEX idx_search_type ON search_items(type);
+                CREATE INDEX idx_search_source ON search_items(source);
+                CREATE INDEX idx_search_time ON search_items(time);
+                """
+            )
 
     @tool
     def search(
@@ -237,13 +247,39 @@ class SearchView(ViewExtension):
         since: str | None = None,
         until: str | None = None,
         limit: int = 20,
+        live: bool = False,
     ) -> list[dict[str, Any]]:
         if limit < 1 or limit > 200:
             raise ValidationError("search limit must be between 1 and 200")
-        db_file = ctx.view_dir / "index.db"
-        if not db_file.exists():
-            self.run(ctx)
+        if live:
+            if not source:
+                raise ValidationError("Live search requires a source")
+            upper = _instant(until) if until else datetime.now(timezone.utc)
+            lower = _instant(since) if since else upper - timedelta(days=1)
+            if lower > upper:
+                raise ValidationError("since must not be after until")
+            items = {}
+            for item in ctx.iter_live(source, LiveQuery(since=lower, until=upper)):
+                if item.time and (not type or type == item.type):
+                    time = _instant(item.time)
+                    if lower <= time <= upper:
+                        items.setdefault(item.id, item)
+                        if len(items) > 5000:
+                            raise ValidationError("Too many live candidates. Narrow the time range or search the index.")
+            # Use the same tokenizer, ranking and filters without touching the persisted index.
+            with closing(sqlite3.connect(":memory:")) as conn:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA temp_store=MEMORY")
+                self._build(conn, items.values(), {})
+                return self._search(conn, query, type, source, entity, None, None, limit)
 
+        if not (ctx.view_dir / "index.db").exists():
+            self.run(ctx)
+        with closing(self._open_db(ctx)) as conn:
+            return self._search(conn, query, type, source, entity, since, until, limit)
+
+    @staticmethod
+    def _search(conn, query, type, source, entity, since, until, limit):
         fts_query = segment_for_query(query) if query and query.strip() else ""
         clauses: list[str] = []
         params: list[Any] = []
@@ -282,11 +318,7 @@ class SearchView(ViewExtension):
         sql += f" {order_by} LIMIT ?"
         params.append(limit)
 
-        conn = self._open_db(ctx)
-        try:
-            rows = conn.execute(sql, params).fetchall()
-        finally:
-            conn.close()
+        rows = conn.execute(sql, params).fetchall()
 
         return [
             {
@@ -308,15 +340,25 @@ class SearchView(ViewExtension):
         context_messages: int = 3,
         include_binary: bool = False,
         cache_binary: bool = True,
+        live: bool = False,
     ) -> dict[str, Any]:
-        item = ctx.get_l1(id)
+        item = None if live else ctx.get_l1(id)
         if item is None:
-            raise ValidationError(f"Record not found in L1: {id!r}")
+            live = True
+            rows = list(ctx.iter_live(id.partition(":")[0], LiveQuery(id=id, context=context_messages)))
+            item = next((row for row in rows if row.id == id), None)
+            if item is None:
+                raise ValidationError("Record not found in the live source")
+            cache_binary = False
 
         result = primitive_to_dict(item)
 
         if isinstance(item, Message) and context_messages > 0:
-            thread_msgs = ctx.list_thread_messages(item.source, item.thread)
+            if live:
+                messages = {m.id: m for m in rows if isinstance(m, Message) and m.thread == item.thread}
+                thread_msgs = sorted(messages.values(), key=lambda m: (m.time, m.id))
+            else:
+                thread_msgs = ctx.list_thread_messages(item.source, item.thread)
             idx = next((i for i, m in enumerate(thread_msgs) if m.id == item.id), -1)
             if idx >= 0:
                 start = max(0, idx - context_messages)

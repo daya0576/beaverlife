@@ -1,14 +1,13 @@
-"""Consistent Messages snapshots, including transactions still in the WAL."""
+"""Read Messages from the live database (including WAL) or a legacy snapshot."""
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 
 from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import L0Record, Message
-from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform
+from beaverlife.extensions.reference import ReferenceSource, ReferenceTransform
 
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 
@@ -41,91 +40,128 @@ def _open(path: Path):
     return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
 
 
-class IMessageToL0(SnapshotSource):
+class IMessageToL0(ReferenceSource):
     name = "imessage -> L0"
     input = "source:imessage"
     output = "L0:imessage"
     title = "iMessage"
     platform = "macOS"
+    default_path = "~/Library/Messages/chat.db"
     steps = (
         StepSpec("ready", "Messages access"),
-        StepSpec("check_database", "Check database"),
-        StepSpec("snapshot_db", "Copy database"),
-        StepSpec("capture", "Save snapshot (L0)", ("done",)),
+        StepSpec("check_source", "Check database"),
+        StepSpec("capture", "Reference database (L0)", ("done",)),
     )
     records_label = "Read messages (L1)"
     next_step = "Confirm access to Messages on this Mac."
-    description = "Archive Messages history, including SMS and attachment metadata."
+    description = "Reference local Messages, including SMS and attachment metadata."
     options = {"path": "Optional path to chat.db (default: ~/Library/Messages/chat.db)"}
-    hint = "Confirm local Messages access, then run import. Use -p path=... for a separate chat.db."
+    hint = "Confirm access to Messages, then run import. Use -p path=... for a separate chat.db."
 
-    def capture(self, ctx: SourceContext) -> None:
-        path = Path(ctx.data.get("path", "~/Library/Messages/chat.db")).expanduser()
-        ctx.transition("check_database")
-        if not path.is_file():
-            raise IngestionError("chat.db not found. Check the path and Full Disk Access.")
-        with TemporaryDirectory(dir=ctx.staging_dir) as tmp:
-            snapshot = Path(tmp) / "chat.db"
-            try:
-                with _open(path) as db, closing(sqlite3.connect(snapshot)) as dest:
-                    db.execute("SELECT guid, date, text, is_from_me, handle_id FROM message LIMIT 0")
-                    db.execute("SELECT id FROM handle LIMIT 0")
-                    ctx.transition("snapshot_db")
-                    db.backup(dest, pages=1024)
-            except sqlite3.Error:
-                raise IngestionError("Cannot snapshot Messages. Check the database and Full Disk Access.") from None
-            ctx.transition("capture")
-            ctx.put_l0_file(snapshot, mime_type="application/vnd.sqlite3",
-                            metadata={"archive_kind": "chat_db"})
+    def check(self, path, ctx):
+        try:
+            with _open(path) as db:
+                db.execute("SELECT guid, date, text, is_from_me, handle_id FROM message LIMIT 0")
+                db.execute("SELECT id FROM handle LIMIT 0")
+        except sqlite3.Error:
+            raise IngestionError("Cannot read chat.db. Check the path and Full Disk Access.") from None
 
 
-class IMessageToL1(SnapshotTransform):
+def _selection(db, query, state, tables):
+    if query is None:
+        if state is None:
+            return "1", []
+        last = state.get("rowid", 0)
+        if last and not db.execute("SELECT 1 FROM message WHERE rowid=? AND guid=?",
+                                   (last, state["guid"])).fetchone():
+            last = 0  # Database replaced, compacted, or the anchor was deleted.
+        tip = db.execute("SELECT rowid, guid FROM message ORDER BY rowid DESC LIMIT 1").fetchone()
+        if tip:
+            state.update(rowid=tip[0], guid=tip[1])
+        return "m.rowid > ?", [last]
+
+    if query.id:
+        guid = query.id.removeprefix("imessage:")
+        if query.context and "chat_message_join" in tables:
+            return """m.guid=? OR m.rowid IN (
+                SELECT j.message_id FROM chat_message_join j JOIN chat_message_join anchor
+                ON j.chat_id=anchor.chat_id JOIN message target ON anchor.message_id=target.rowid
+                WHERE target.guid=?)""", [guid, guid]
+        return "m.guid=?", [guid]
+
+    # Messages databases can contain dates stored in both seconds and nanoseconds.
+    ranges, args = [], []
+    for scale, low, high in ((1, -10**12 + 1, 10**12 - 1), (10**9, -2**63, 2**63 - 1)):
+        if query.since:
+            low = max(low, int((query.since - APPLE_EPOCH).total_seconds() * scale) - scale)
+        if query.until:
+            high = min(high, int((query.until - APPLE_EPOCH).total_seconds() * scale) + scale)
+        if low <= high:
+            ranges.append("m.date BETWEEN ? AND ?")
+            args.extend((low, high))
+    return " OR ".join(ranges) or "0", args
+
+
+class IMessageToL1(ReferenceTransform):
     name = "L0:imessage -> L1"
     input = "L0:imessage"
 
     def items(self, path: Path, record: L0Record):
+        yield from self.read(path, record)
+
+    def read(self, path, record, *, state=None, query=None, ctx=None):
         with _open(path) as db:
+            db.execute("BEGIN")
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             columns = {r[1] for r in db.execute("PRAGMA table_info(message)")}
-            chats = {}
-            members = {}
-            files = {}
-            if {"chat", "chat_message_join"} <= tables:
-                for mid, cid, guid in db.execute('''
-                    SELECT j.message_id, c.rowid, c.guid FROM chat_message_join j
-                    JOIN chat c ON j.chat_id = c.rowid ORDER BY c.rowid
-                '''):
-                    chats[mid] = (cid, guid)
-            if "chat_handle_join" in tables:
-                for cid, handle in db.execute('''
-                    SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.rowid = j.handle_id
-                '''):
-                    if handle:
-                        members.setdefault(cid, []).append(handle)
-            if {"attachment", "message_attachment_join"} <= tables:
-                for mid, filename, mime in db.execute('''
-                    SELECT j.message_id, a.filename, a.mime_type FROM message_attachment_join j
-                    JOIN attachment a ON j.attachment_id = a.rowid
-                '''):
-                    files.setdefault(mid, []).append({"name": Path(filename or "").name, "mime_type": mime})
-
+            where, args = _selection(db, query, state, tables)
             attributed = "m.attributedBody" if "attributedBody" in columns else "NULL"
             service = "m.service" if "service" in columns else "NULL"
-            rows = db.execute(f'''
+            rows = db.execute(f"""
                 SELECT m.rowid, m.guid, m.date, m.text, m.is_from_me, h.id, {attributed}, {service}
-                FROM message m LEFT JOIN handle h ON h.rowid = m.handle_id ORDER BY m.rowid
-            ''')
-            for mid, guid, date, text, mine, handle, blob, service in rows:
-                if not guid or not date:
-                    continue
-                cid, thread = chats.get(mid, (None, None))
-                sender = "me" if mine else handle or "unknown"
-                peers = members.get(cid, [handle] if handle else [])
-                yield Message(
-                    id=f"imessage:{guid}", source="imessage", time=_date(date),
-                    thread=thread or handle or guid, sender=sender,
-                    recipients=peers if mine else ["me", *(p for p in peers if p != sender)],
-                    body=(text or _attributed_text(blob)).replace("\ufffc", "").strip(),
-                    metadata={"service": service, "attachments": files.get(mid, [])},
-                    provenance_refs=[record.ref],
-                )
+                FROM message m LEFT JOIN handle h ON h.rowid = m.handle_id
+                WHERE {where} ORDER BY m.rowid
+            """, args)
+            while batch := rows.fetchmany(500):
+                yield from self._messages(db, tables, batch, record.ref)
+
+    @staticmethod
+    def _messages(db, tables, batch, ref):
+        ids = [row[0] for row in batch]
+        keys = ",".join("?" for _ in ids)
+        chats, members, files = {}, {}, {}
+        if {"chat", "chat_message_join"} <= tables:
+            for mid, cid, guid in db.execute(f"""
+                SELECT j.message_id, c.rowid, c.guid FROM chat_message_join j
+                JOIN chat c ON j.chat_id = c.rowid WHERE j.message_id IN ({keys}) ORDER BY c.rowid
+            """, ids):
+                chats[mid] = (cid, guid)
+        if chats and "chat_handle_join" in tables:
+            cids = sorted({cid for cid, _ in chats.values()})
+            for cid, handle in db.execute(f"""
+                SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.rowid = j.handle_id
+                WHERE j.chat_id IN ({','.join('?' for _ in cids)})
+            """, cids):
+                if handle:
+                    members.setdefault(cid, []).append(handle)
+        if {"attachment", "message_attachment_join"} <= tables:
+            for mid, filename, mime in db.execute(f"""
+                SELECT j.message_id, a.filename, a.mime_type FROM message_attachment_join j
+                JOIN attachment a ON j.attachment_id = a.rowid WHERE j.message_id IN ({keys})
+            """, ids):
+                files.setdefault(mid, []).append({"name": Path(filename or "").name, "mime_type": mime})
+
+        for mid, guid, date, text, mine, handle, blob, service in batch:
+            if not guid or not date:
+                continue
+            cid, thread = chats.get(mid, (None, None))
+            sender = "me" if mine else handle or "unknown"
+            peers = members.get(cid, [handle] if handle else [])
+            yield Message(
+                id=f"imessage:{guid}", source="imessage", time=_date(date),
+                thread=thread or handle or guid, sender=sender,
+                recipients=peers if mine else ["me", *(p for p in peers if p != sender)],
+                body=(text or _attributed_text(blob)).replace("\ufffc", "").strip(),
+                metadata={"service": service, "attachments": files.get(mid, [])},
+                provenance_refs=[ref],
+            )

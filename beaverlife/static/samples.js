@@ -1,7 +1,7 @@
 import { fmtBytes } from "./format.js";
 
 const columns = {
-  Archive: { captured_at: "Captured", kind: "Archive type", size_bytes: "Size", ref: "Reference" },
+  Archive: { captured_at: "Captured", kind: "Type", size_bytes: "Size", ref: "Reference" },
   Message: { time: "Time", source: "Source", sender: "Sender", thread: "Thread", body: "Message" },
   Document: { time: "Time", source: "Source", title: "Title", text: "Text" },
   Media: { time: "Time", source: "Source", mime_type: "MIME type", caption: "Caption", external_ref: "Reference" },

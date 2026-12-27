@@ -160,7 +160,7 @@ function importSummary(pipe, source) {
   if (pipe.l0_count > 0 && records > 0) {
     parts.push(countHtml(records) + (records === 1 ? " record" : " records"));
   } else if (pipe.l0_count > 0) {
-    parts.push(countHtml(pipe.l0_count) + (pipe.l0_count === 1 ? " archive" : " archives"));
+    parts.push(countHtml(pipe.l0_count) + (pipe.l0_count === 1 ? " input" : " inputs"));
   }
   if (pipe.l0_bytes > 0) parts.push(fmtBytes(pipe.l0_bytes));
   return parts.join(" · ");
@@ -372,7 +372,7 @@ function render(snap) {
 
   document.getElementById("ver-label").textContent = demo ? "Demo" : "v" + (snap.version || "0.1.0");
   document.getElementById("home-sub").textContent = snap.initialized
-    ? "Review your archives and imported records."
+    ? "Review your sources and imported records."
     : "Start your first import in Connections to set up storage.";
 
   const repoUrl = snap.repo_url || "https://github.com/daya0576/beaverlife";
@@ -392,7 +392,7 @@ function render(snap) {
   const totalL1 = Math.max(0, Number(totals.l1_records || 0));
   document.getElementById("metrics-grid").innerHTML =
     '<div class="metric"><div class="metric-k">Sources with data</div><div class="metric-v">' + countHtml(importedSources) + " / " + countHtml(list.length) + "</div></div>" +
-    '<div class="metric"><div class="metric-k">Archives (L0)</div><div class="metric-v">' + countHtml(totals.l0_archives) + "</div></div>" +
+    '<div class="metric"><div class="metric-k">Inputs (L0)</div><div class="metric-v">' + countHtml(totals.l0_archives + (totals.l0_references || 0)) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Archive size</div><div class="metric-v">' + esc(fmtBytes(totals.l0_bytes)) + "</div></div>" +
     '<div class="metric"><div class="metric-k">Records (L1)</div><div class="metric-v">' + countHtml(totalL1) + "</div></div>";
 

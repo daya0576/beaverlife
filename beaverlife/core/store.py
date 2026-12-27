@@ -193,6 +193,11 @@ class Store:
                     PRIMARY KEY (extension_name, l0_ref)
                 );
 
+                CREATE TABLE IF NOT EXISTS reference_checkpoints (
+                    ref TEXT PRIMARY KEY REFERENCES l0_records(ref),
+                    state_json TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS source_states (
                     source TEXT PRIMARY KEY,
                     extension_name TEXT NOT NULL,
@@ -275,6 +280,9 @@ class Store:
             row = self._conn.execute("SELECT COUNT(*) FROM l0_records").fetchone()
         return int(row[0])
 
+    def count_references(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM l0_records WHERE external_uri IS NOT NULL").fetchone()[0]
+
     def sum_l0_bytes(self, source: str | None = None) -> int:
         if source is not None:
             row = self._conn.execute(
@@ -290,7 +298,7 @@ class Store:
         rows = self._conn.execute(
             """
             SELECT ref, COALESCE(json_extract(metadata_json, '$.archive_kind'), '') AS kind,
-                   size_bytes, captured_at
+                   size_bytes, captured_at, external_uri IS NOT NULL AS is_reference
             FROM l0_records
             WHERE source = ? AND ref IN (SELECT l0_ref FROM processed_l0_runs)
             """,
@@ -510,6 +518,7 @@ class Store:
         extension_name: str,
         extension_version: str,
         chunk_size: int = 2000,
+        keep_first_message: bool = False,
     ) -> None:
         sql = """
             INSERT INTO l1_primitives (
@@ -544,11 +553,12 @@ class Store:
                             refs.append(r)
                     deduped[it.id] = (it, refs)
                 else:
-                    _, refs = prev
+                    first, refs = prev
                     for r in it.provenance_refs:
                         if r not in refs:
                             refs.append(r)
-                    deduped[it.id] = (it, refs)
+                    if not keep_first_message or not isinstance(first, Message):
+                        deduped[it.id] = (it, refs)
 
             existing_prov: dict[str, list[str]] = {}
             if has_any_existing:
@@ -563,6 +573,7 @@ class Store:
                         existing_prov[str(row["id"])] = json.loads(row["provenance_json"])
 
             rows_to_write: list[tuple[Any, ...]] = []
+            provenance_only = []
             for item_id, (it, batch_refs) in deduped.items():
                 merged_refs: list[str] = []
                 for ref in existing_prov.get(item_id, ()):
@@ -571,6 +582,10 @@ class Store:
                 for ref in batch_refs:
                     if ref not in merged_refs:
                         merged_refs.append(ref)
+                if keep_first_message and isinstance(it, Message) and item_id in existing_prov:
+                    if merged_refs != existing_prov[item_id]:
+                        provenance_only.append((json.dumps(merged_refs), item_id))
+                    continue
                 thread = it.thread if isinstance(it, Message) else None
                 rows_to_write.append(
                     (
@@ -588,11 +603,18 @@ class Store:
                     )
                 )
 
-            if self._in_tx:
+            def write():
                 self._conn.executemany(sql, rows_to_write)
+                if provenance_only:
+                    self._conn.executemany(
+                        "UPDATE l1_primitives SET provenance_json=? WHERE id=?", provenance_only,
+                    )
+
+            if self._in_tx:
+                write()
             else:
                 with self._conn:
-                    self._conn.executemany(sql, rows_to_write)
+                    write()
 
         buf: list[Primitive] = []
         for item in items:
@@ -672,6 +694,31 @@ class Store:
             ).fetchall()
         return {str(r["type"]): int(r["cnt"]) for r in rows}
 
+    def reference_checkpoint(self, ref: str) -> dict[str, Any]:
+        row = self._conn.execute("SELECT state_json FROM reference_checkpoints WHERE ref = ?", (ref,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def save_reference_checkpoint(self, ref: str, state: dict[str, Any]) -> None:
+        # Called inside the same transaction as the normalized records.
+        self._conn.execute(
+            "INSERT OR REPLACE INTO reference_checkpoints VALUES (?, ?)",
+            (ref, json.dumps(state, separators=(",", ":"))),
+        )
+
+    def reset_transform(self, extension_name: str, source: str) -> None:
+        # A mutable source may no longer contain everything previously imported.
+        # Re-read and merge instead of deleting the only copy of those records.
+        if not self._conn.execute(
+            "SELECT 1 FROM l0_records WHERE source=? AND external_uri IS NOT NULL LIMIT 1", (source,)
+        ).fetchone():
+            self.delete_l1_by_extension(extension_name)
+            return
+        self._conn.execute("DELETE FROM processed_l0_runs WHERE extension_name=?", (extension_name,))
+        self._conn.execute(
+            "DELETE FROM reference_checkpoints WHERE ref IN (SELECT ref FROM l0_records WHERE source=?)",
+            (source,),
+        )
+
     def delete_l1_by_extension(self, extension_name: str) -> int:
         if self._in_tx:
             self._conn.execute(
@@ -722,6 +769,8 @@ class Store:
         if not SOURCE_RE.match(view_name):
             raise ValidationError(f"Invalid view name: {view_name!r}")
         target = self.views_root / view_name
+        if self.read_only:
+            return target
         if reset and target.exists():
             shutil.rmtree(target)
         target.mkdir(parents=True, exist_ok=True)

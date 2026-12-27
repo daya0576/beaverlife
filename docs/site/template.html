@@ -10,14 +10,16 @@ html,body{margin:0;background:#fff;color:#000}
 body{font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 .page{display:grid;grid-template-columns:160px minmax(0,760px);gap:48px;justify-content:center;padding:56px 24px 120px}
 .wrap{min-width:0}
-aside{position:sticky;top:56px;align-self:start;display:flex;flex-direction:column;gap:28px;font-size:13px;padding-top:6px}
+aside{position:sticky;top:56px;align-self:start;display:flex;flex-direction:column;gap:24px;font-size:13px;padding-top:6px}
 aside nav{display:flex;flex-direction:column;gap:10px}
-aside nav a{display:grid;grid-template-columns:36px 1fr;line-height:1.45;white-space:nowrap}
+aside nav a{display:grid;grid-template-columns:40px 1fr;line-height:1.45;white-space:nowrap}
 aside nav a.idx{display:block}
 aside nav .n{font-variant-numeric:tabular-nums}
+aside nav a.chg .n::after{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#1a7f37;margin-left:5px;vertical-align:middle}
 aside a,aside button{color:#888;text-decoration:none;background:none;border:0;padding:0;font:inherit;cursor:pointer}
 aside a:hover,aside button:hover,aside a.on,aside button.on{color:#000}
-aside a.on{font-weight:600}
+aside a.on,aside button.on{font-weight:600}
+.ctrl{display:flex;flex-direction:column;gap:10px;color:#ccc}
 @media (max-width:1060px){.page{grid-template-columns:minmax(0,760px);gap:32px;padding-top:32px}aside{position:static}}
 h1{font-size:24px;line-height:1.35;letter-spacing:-.01em;margin:0 0 8px;font-weight:600}
 h1+p{font-size:13px;margin-bottom:36px}
@@ -38,13 +40,28 @@ td:first-child{font-weight:600;white-space:nowrap}
 td code{background:none;padding:0;font-size:13px;font-weight:600}
 blockquote{margin:0 0 14px;padding-left:14px;border-left:2px solid #000}
 hr{border:0;border-top:1px solid #e6e6e6;margin:32px 0}
+ins{text-decoration:none;background:#e6f6ec;color:#0f5323;padding:1px 2px;border-radius:2px}
+del{text-decoration:line-through;background:#fcebe9;color:#9a251d;padding:1px 2px;border-radius:2px;opacity:.88}
+del+ins,ins+del{margin-left:2px}
+ins code{background:rgba(15,83,35,.09);color:inherit}
+del code{background:rgba(154,37,29,.08);color:inherit}
+.diff-add{border-left:2px solid #1a7f37;background:#f4fbf6;padding:6px 12px;border-radius:0 3px 3px 0}
+.diff-del{border-left:2px solid #cf222e;background:#fdf3f2;padding:6px 12px;border-radius:0 3px 3px 0}
+.diff-add ins,.diff-del del,tr.diff-add ins,tr.diff-del del,li.diff-add ins,li.diff-del del{background:none;padding:0}
+tr.diff-add td{background:#f4fbf6}
+tr.diff-del td{background:#fdf3f2}
+li.diff-add,li.diff-del{border-left:0;padding:2px 6px;border-radius:3px}
+pre code del,pre code ins{display:inline-block;width:100%;padding:0 4px}
 </style>
 </head>
 <body>
 <div class="page">
 <aside>
   <nav id="nav"></nav>
-  <div id="lang"><button data-lang="zh">中文</button> / <button data-lang="en">EN</button></div>
+  <div class="ctrl">
+    <div id="lang"><button data-lang="zh">中文</button> / <button data-lang="en">EN</button></div>
+    <div id="mode" hidden></div>
+  </div>
 </aside>
 <div class="wrap">
   <article id="doc"></article>
@@ -54,11 +71,16 @@ hr{border:0;border-top:1px solid #e6e6e6;margin:32px 0}
 <script>
 const DOCS = /*__DOCS__*/[];
 const KEY = "pcs-adr-lang";
-const T = {zh: {index: "索引"}, en: {index: "Index"}};
+const T = {
+  zh: {index: "索引", diff: "对比", new: "新版", old: "旧版"},
+  en: {index: "Index", diff: "Diff", new: "New", old: "Old"}
+};
 let lang = "zh";
+let mode = "diff";
 try { if (T[localStorage.getItem(KEY)]) lang = localStorage.getItem(KEY); } catch (e) {}
 
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const hasDiff = d => d && (d.zh.prev !== undefined || d.en.prev !== undefined);
 
 function linkHref(h) {
   if (/\.md$/.test(h)) { const d = DOCS.find(x => x.file === h.split("/").pop()); if (d) return "#" + d.id; }
@@ -74,18 +96,16 @@ function inline(s) {
   return s.replace(/\u0000(\d+)\u0000/g, (m, i) => "<code>" + esc(codes[+i]) + "</code>");
 }
 
-function table(rows) {
+function parseTable(rows) {
   const cells = r => r.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
   const body = rows.filter(r => !/^\|?\s*:?-{3,}/.test(r));
-  let h = "<table><thead><tr>" + cells(body[0]).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>";
-  body.slice(1).forEach(r => { h += "<tr>" + cells(r).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"; });
-  return h + "</tbody></table>";
+  return {k: "table", head: cells(body[0] || ""), rows: body.slice(1).map(cells)};
 }
 
-function md(src) {
-  const L = src.replace(/\r/g, "").split("\n");
+function blocks(src) {
+  const L = (src || "").replace(/\r/g, "").split("\n");
   const out = []; let para = [], i = 0;
-  const flush = () => { if (para.length) { out.push("<p>" + inline(para.join(" ")) + "</p>"); para = []; } };
+  const flush = () => { if (para.length) { out.push({k: "p", text: para.join(" ")}); para = []; } };
   const isList = t => /^([-*]|\d+\.)\s+/.test(t);
   while (i < L.length) {
     const t = L[i].trim(); let m;
@@ -93,22 +113,237 @@ function md(src) {
     if (t.startsWith("```")) {
       flush(); const buf = []; i++;
       while (i < L.length && !L[i].trim().startsWith("```")) { buf.push(L[i]); i++; }
-      i++; out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>"); continue;
+      i++; out.push({k: "pre", lines: buf}); continue;
     }
-    if ((m = t.match(/^(#{1,4})\s+(.*)$/))) { flush(); const n = m[1].length; out.push("<h" + n + ">" + inline(m[2]) + "</h" + n + ">"); i++; continue; }
-    if (/^(-{3,}|\*{3,})$/.test(t)) { flush(); out.push("<hr>"); i++; continue; }
-    if (t.startsWith("|")) { flush(); const rows = []; while (i < L.length && L[i].trim().startsWith("|")) { rows.push(L[i].trim()); i++; } out.push(table(rows)); continue; }
+    if ((m = t.match(/^(#{1,4})\s+(.*)$/))) { flush(); out.push({k: "h", n: m[1].length, text: m[2]}); i++; continue; }
+    if (/^(-{3,}|\*{3,})$/.test(t)) { flush(); out.push({k: "hr"}); i++; continue; }
+    if (t.startsWith("|")) { flush(); const rows = []; while (i < L.length && L[i].trim().startsWith("|")) { rows.push(L[i].trim()); i++; } out.push(parseTable(rows)); continue; }
     if (isList(t)) {
       flush(); const ordered = /^\d+\./.test(t), items = [];
       while (i < L.length && isList(L[i].trim())) { items.push(L[i].trim().replace(/^([-*]|\d+\.)\s+/, "")); i++; }
-      const tag = ordered ? "ol" : "ul";
-      out.push("<" + tag + ">" + items.map(x => "<li>" + inline(x) + "</li>").join("") + "</" + tag + ">"); continue;
+      out.push({k: "list", tag: ordered ? "ol" : "ul", items}); continue;
     }
-    if (t.startsWith(">")) { flush(); const buf = []; while (i < L.length && L[i].trim().startsWith(">")) { buf.push(L[i].trim().replace(/^>\s?/, "")); i++; } out.push("<blockquote>" + inline(buf.join(" ")) + "</blockquote>"); continue; }
+    if (t.startsWith(">")) { flush(); const buf = []; while (i < L.length && L[i].trim().startsWith(">")) { buf.push(L[i].trim().replace(/^>\s?/, "")); i++; } out.push({k: "quote", text: buf.join(" ")}); continue; }
     if (!t) { flush(); i++; continue; }
     para.push(t); i++;
   }
   flush();
+  return out;
+}
+
+function renderBlock(b, cls) {
+  const c = cls ? ' class="' + cls + '"' : "";
+  const w = s => cls === "diff-add" ? "<ins>" + s + "</ins>" : cls === "diff-del" ? "<del>" + s + "</del>" : s;
+  if (b.k === "h") return "<h" + b.n + c + ">" + w(inline(b.text)) + "</h" + b.n + ">";
+  if (b.k === "hr") return "<hr" + c + ">";
+  if (b.k === "pre") return "<pre" + c + "><code>" + w(esc(b.lines.join("\n"))) + "</code></pre>";
+  if (b.k === "table") {
+    let h = "<table" + c + "><thead><tr>" + b.head.map(x => "<th>" + w(inline(x)) + "</th>").join("") + "</tr></thead><tbody>";
+    b.rows.forEach(r => { h += "<tr>" + r.map(x => "<td>" + w(inline(x)) + "</td>").join("") + "</tr>"; });
+    return h + "</tbody></table>";
+  }
+  if (b.k === "list") return "<" + b.tag + c + ">" + b.items.map(x => "<li>" + w(inline(x)) + "</li>").join("") + "</" + b.tag + ">";
+  if (b.k === "quote") return "<blockquote" + c + ">" + w(inline(b.text)) + "</blockquote>";
+  return "<p" + c + ">" + w(inline(b.text)) + "</p>";
+}
+
+function md(src) {
+  return blocks(src).map(b => renderBlock(b)).join("\n");
+}
+
+function inlineTokens(s) {
+  const h = inline(s);
+  return h.match(/<code[\s\S]*?<\/code>|<a\b[\s\S]*?<\/a>|<strong[\s\S]*?<\/strong>|&[a-z]+;|[A-Za-z0-9_.-]+|\s+|[\u4e00-\u9fff]|./gu) || [];
+}
+
+function plainText(h) {
+  return h.replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, "x");
+}
+
+function lcsOps(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({length: m + 1}, () => new Int32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = []; let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { ops.push({op: "eq", text: a[i]}); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push({op: "del", text: a[i++]}); }
+    else { ops.push({op: "ins", text: b[j++]}); }
+  }
+  while (i < m) ops.push({op: "del", text: a[i++]});
+  while (j < n) ops.push({op: "ins", text: b[j++]});
+  return ops;
+}
+
+function normalizeRuns(ops) {
+  const out = []; let i = 0;
+  while (i < ops.length) {
+    if (ops[i].op === "eq") {
+      let t = ""; while (i < ops.length && ops[i].op === "eq") t += ops[i++].text;
+      if (t) out.push({op: "eq", text: t});
+    } else {
+      let d = "", a = "";
+      while (i < ops.length && ops[i].op !== "eq") {
+        if (ops[i].op === "del") d += ops[i].text; else a += ops[i].text;
+        i++;
+      }
+      if (d) out.push({op: "del", text: d});
+      if (a) out.push({op: "ins", text: a});
+    }
+  }
+  return out;
+}
+
+function diffInline(oldStr, newStr) {
+  if (oldStr === newStr) return inline(newStr);
+  let runs = normalizeRuns(lcsOps(inlineTokens(oldStr), inlineTokens(newStr)));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let k = 1; k < runs.length - 1; k++) {
+      if (runs[k].op !== "eq") continue;
+      const p = plainText(runs[k].text);
+      if (p.length <= 3 && !/[，。；：、,.!?;:()（）]/.test(p)) {
+        runs.splice(k, 1, {op: "del", text: runs[k].text}, {op: "ins", text: runs[k].text});
+        runs = normalizeRuns(runs);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return runs.map(r => r.op === "eq" ? r.text : r.op === "del" ? "<del>" + r.text + "</del>" : "<ins>" + r.text + "</ins>").join("");
+}
+
+function overlap(s1, s2) {
+  const a = inlineTokens(s1).filter(x => x.trim()), b = inlineTokens(s2).filter(x => x.trim());
+  if (!a.length || !b.length) return 0;
+  const counts = new Map();
+  a.forEach(x => counts.set(x, (counts.get(x) || 0) + 1));
+  let hit = 0;
+  b.forEach(x => { const c = counts.get(x) || 0; if (c > 0) { hit++; counts.set(x, c - 1); } });
+  return (2 * hit) / (a.length + b.length);
+}
+
+function alignWeighted(a, b, scoreFn) {
+  const m = a.length, n = b.length;
+  const sc = Array.from({length: m}, (_, i) => Array.from({length: n}, (_, j) => scoreFn(a[i], b[j])));
+  const dp = Array.from({length: m + 1}, () => new Float64Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      let best = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      if (sc[i][j] > 0) best = Math.max(best, sc[i][j] + dp[i + 1][j + 1]);
+      dp[i][j] = best;
+    }
+  }
+  const out = []; let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (sc[i][j] > 0 && Math.abs(dp[i][j] - (sc[i][j] + dp[i + 1][j + 1])) < 1e-9) {
+      out.push({op: "pair", a: a[i++], b: b[j++]});
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({op: "del", a: a[i++]});
+    } else {
+      out.push({op: "ins", b: b[j++]});
+    }
+  }
+  while (i < m) out.push({op: "del", a: a[i++]});
+  while (j < n) out.push({op: "ins", b: b[j++]});
+  return out;
+}
+
+function diffTable(a, b) {
+  const cols = Math.max(a.head.length, b.head.length);
+  let h = "<table><thead><tr>";
+  for (let c = 0; c < cols; c++) h += "<th>" + diffInline(a.head[c] || "", b.head[c] || "") + "</th>";
+  h += "</tr></thead><tbody>";
+  const aligned = alignWeighted(a.rows, b.rows, (r1, r2) => {
+    if (r1[0] && r1[0] === r2[0]) return 0.9;
+    const s = overlap(r1.join(" "), r2.join(" "));
+    return s >= 0.35 ? s : 0;
+  });
+  aligned.forEach(item => {
+    if (item.op === "del") {
+      h += '<tr class="diff-del">' + item.a.map(x => "<td><del>" + inline(x) + "</del></td>").join("") + "</tr>";
+    } else if (item.op === "ins") {
+      h += '<tr class="diff-add">' + item.b.map(x => "<td><ins>" + inline(x) + "</ins></td>").join("") + "</tr>";
+    } else {
+      const n = Math.max(item.a.length, item.b.length);
+      h += "<tr>";
+      for (let c = 0; c < n; c++) h += "<td>" + diffInline(item.a[c] || "", item.b[c] || "") + "</td>";
+      h += "</tr>";
+    }
+  });
+  return h + "</tbody></table>";
+}
+
+function diffList(a, b) {
+  const aligned = alignWeighted(a.items, b.items, (x, y) => {
+    const s = overlap(x, y);
+    return s >= 0.3 ? s : 0;
+  });
+  const body = aligned.map(item => {
+    if (item.op === "del") return '<li class="diff-del"><del>' + inline(item.a) + "</del></li>";
+    if (item.op === "ins") return '<li class="diff-add"><ins>' + inline(item.b) + "</ins></li>";
+    return "<li>" + diffInline(item.a, item.b) + "</li>";
+  }).join("");
+  return "<" + b.tag + ">" + body + "</" + b.tag + ">";
+}
+
+function diffPre(a, b) {
+  const ops = lcsOps(a.lines, b.lines);
+  const body = ops.map(o => o.op === "eq" ? esc(o.text) : o.op === "del" ? "<del>" + esc(o.text) + "</del>" : "<ins>" + esc(o.text) + "</ins>").join("\n");
+  return "<pre><code>" + body + "</code></pre>";
+}
+
+function blockScore(a, b) {
+  if (a.k !== b.k) return 0;
+  if (a.k === "hr") return 1;
+  if (a.k === "h") return a.n === b.n ? Math.max(0.4, overlap(a.text, b.text)) : 0;
+  if (a.k === "table") return overlap(a.head.join(" "), b.head.join(" ")) >= 0.3 ? 0.85 : 0.45;
+  if (a.k === "list") return a.tag === b.tag ? 0.6 : 0;
+  if (a.k === "pre") return overlap(a.lines.join(" "), b.lines.join(" ")) >= 0.2 ? 0.6 : 0;
+  const s = overlap(a.text, b.text);
+  return s >= 0.25 ? s : 0;
+}
+
+function renderPairedBlock(a, b) {
+  if (JSON.stringify(a) === JSON.stringify(b)) return renderBlock(b);
+  if (b.k === "h") return "<h" + b.n + ">" + diffInline(a.text, b.text) + "</h" + b.n + ">";
+  if (b.k === "p") return "<p>" + diffInline(a.text, b.text) + "</p>";
+  if (b.k === "quote") return "<blockquote>" + diffInline(a.text, b.text) + "</blockquote>";
+  if (b.k === "table") return diffTable(a, b);
+  if (b.k === "list") return diffList(a, b);
+  if (b.k === "pre") return diffPre(a, b);
+  return renderBlock(b);
+}
+
+function mdDiff(prevSrc, currSrc) {
+  const A = blocks(prevSrc), B = blocks(currSrc);
+  const sigA = A.map(x => JSON.stringify(x)), sigB = B.map(x => JSON.stringify(x));
+  const ops = lcsOps(sigA, sigB);
+  const out = [];
+  let ai = 0, bi = 0, k = 0;
+  while (k < ops.length) {
+    if (ops[k].op === "eq") {
+      out.push(renderBlock(B[bi]));
+      ai++; bi++; k++;
+    } else {
+      const rem = [], add = [];
+      while (k < ops.length && ops[k].op !== "eq") {
+        if (ops[k].op === "del") rem.push(A[ai++]);
+        else add.push(B[bi++]);
+        k++;
+      }
+      alignWeighted(rem, add, blockScore).forEach(item => {
+        if (item.op === "del") out.push(renderBlock(item.a, "diff-del"));
+        else if (item.op === "ins") out.push(renderBlock(item.b, "diff-add"));
+        else out.push(renderPairedBlock(item.a, item.b));
+      });
+    }
+  }
   return out.join("\n");
 }
 
@@ -117,23 +352,50 @@ function renderNav(active) {
     if (d.id === "overview") return '<a href="#overview" class="idx' + (d.id === active ? " on" : "") + '">' + T[lang].index + "</a>";
     const n = d.id.replace("adr-", "");
     const title = d[lang].title.replace(/^ADR-\d+[:：]\s*/, "");
-    return '<a href="#' + d.id + '" class="' + (d.id === active ? "on" : "") + '"><span class="n">' + n + "</span><span>" + esc(title) + "</span></a>";
+    const cls = [d.id === active ? "on" : "", hasDiff(d) ? "chg" : ""].filter(Boolean).join(" ");
+    return '<a href="#' + d.id + '" class="' + cls + '"><span class="n">' + n + "</span><span>" + esc(title) + "</span></a>";
   }).join("");
   document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
 }
 
+function renderMode(entry) {
+  const el = document.getElementById("mode");
+  if (entry.prev === undefined) { el.hidden = true; el.innerHTML = ""; return; }
+  el.hidden = false;
+  el.innerHTML = ["diff", "new", "old"].map(m =>
+    '<button data-mode="' + m + '" class="' + (m === mode ? "on" : "") + '">' + T[lang][m] + "</button>"
+  ).join(" / ");
+}
+
+function resolveDoc() {
+  if (location.hash) {
+    const id = location.hash.slice(1);
+    return DOCS.find(x => x.id === id) || DOCS[0];
+  }
+  return DOCS.find(hasDiff) || DOCS[0];
+}
+
 function render(keepScroll) {
-  const id = (location.hash || "#overview").slice(1);
-  const d = DOCS.find(x => x.id === id) || DOCS[0];
+  const d = resolveDoc();
+  const entry = d[lang];
   document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
-  document.getElementById("doc").innerHTML = md(d[lang].body);
+  let html;
+  if (entry.prev !== undefined && mode === "diff") html = mdDiff(entry.prev, entry.body);
+  else if (entry.prev !== undefined && mode === "old") html = md(entry.prev);
+  else html = md(entry.body);
+  document.getElementById("doc").innerHTML = html;
   renderNav(d.id);
+  renderMode(entry);
   if (!keepScroll) window.scrollTo(0, 0);
 }
 
 document.getElementById("lang").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   lang = b.dataset.lang; try { localStorage.setItem(KEY, lang); } catch (err) {} render(true);
+});
+document.getElementById("mode").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  mode = b.dataset.mode; render(true);
 });
 window.addEventListener("hashchange", () => render());
 render();

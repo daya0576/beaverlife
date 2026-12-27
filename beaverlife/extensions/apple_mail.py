@@ -1,17 +1,20 @@
 """Read Apple Mail files without opening Mail or modifying its Envelope Index."""
 
+from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
 from email.utils import getaddresses
 from hashlib import sha256
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+import sqlite3
+from contextlib import closing
+from zipfile import ZipFile
 
 from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import L0Record, Media, Message
-from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform, html_text, timestamp
+from beaverlife.extensions.reference import ReferenceSource, ReferenceTransform, reference_path
+from beaverlife.extensions.snapshot import html_text, timestamp
 
 
 def _files(path: Path):
@@ -58,7 +61,48 @@ def _body(mail):
     return html_text(text) if part.get_content_subtype() == "html" else text.strip()
 
 
-class AppleMailToL0(SnapshotSource):
+def _digest(value):
+    return sha256(value.encode()).hexdigest()
+
+
+def _identity(mail, name):
+    message_id = str(mail.get("Message-ID", "")).strip() or name
+    refs = str(mail.get("References") or mail.get("In-Reply-To") or message_id).split()
+    return message_id, f"apple-mail:{_digest(message_id)}", refs[0] if refs else message_id
+
+
+def _name(file, raw):
+    suffix = ".partial.emlx" if file.name.endswith(".partial.emlx") else file.suffix.lower()
+    return sha256(raw).hexdigest() + suffix
+
+
+def _locator(root, file):
+    # The public attachment reference contains neither a path nor an address.
+    return sha256(os.fsencode(file.relative_to(root))).hexdigest()
+
+
+def _mail_index(root, query):
+    # Only use an index inside the selected library. Never expand a custom scope.
+    indexes = list(root.glob("V*/MailData/Envelope Index")) if root.is_dir() else []
+    if len(indexes) != 1 or not indexes[0].resolve().is_relative_to(root):
+        return None
+    index = indexes[0]
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+        if not {"date_sent", "date_received", "deleted"} <= columns:
+            return None
+        # The full body isn't indexed here. Apply text filters only after MIME decoding.
+        lower = query.since.timestamp()
+        upper = query.until.timestamp() if query.until else float("inf")
+        rows = db.execute("""
+            SELECT rowid FROM messages WHERE deleted=0 AND
+            (date_sent BETWEEN ? AND ? OR date_received BETWEEN ? AND ?)
+        """, (lower, upper, lower, upper))
+        return index.parents[1], {str(row[0]) for row in rows}
+
+
+class AppleMailToL0(ReferenceSource):
+    default_path = "~/Library/Mail"
     name = "apple-mail -> L0"
     input = "source:apple-mail"
     output = "L0:apple-mail"
@@ -66,12 +110,12 @@ class AppleMailToL0(SnapshotSource):
     platform = "macOS"
     steps = (
         StepSpec("ready", "Choose mailbox"),
-        StepSpec("scan_mail", "Scan for new mail"),
-        StepSpec("capture", "Save mail (L0)", ("done",)),
+        StepSpec("check_source", "Check mailbox"),
+        StepSpec("capture", "Reference mailbox (L0)", ("done",)),
     )
     records_label = "Read mail & attachments (L1)"
     next_step = "Choose a mailbox or use the local Mail library."
-    description = "Archive local EMLX or EML messages and embedded MIME attachments."
+    description = "Reference local EMLX or EML messages and embedded MIME attachments."
     options = {
         "path": "Local account directory, mailbox or message file (default: ~/Library/Mail)",
         "account": "Display label for one account; requires its local directory in path",
@@ -95,68 +139,34 @@ class AppleMailToL0(SnapshotSource):
                 return path.name
         return self.title
 
-    def describe_state(self, state, data, ctx):
-        view = super().describe_state(state, data, ctx)
-        if state == "done":
-            view.actions[0].params = {}
-        return view
-
-    def act(self, ctx, state, action, params):
-        scope = {key: ctx.data[key] for key in self.options if key in ctx.data}
-        inputs = {**scope, **params}
-        if state == "done" and params and self._options(inputs) != scope:
-            raise IngestionError("Start a new Apple Mail pipeline for a different account or path.")
-        return super().act(ctx, state, action, inputs)
-
-    def capture(self, ctx: SourceContext) -> None:
-        root = Path(ctx.data.get("path", "~/Library/Mail")).expanduser()
+    def check(self, path: Path, ctx: SourceContext) -> None:
         if ctx.data.get("account") and (
-            not root.is_dir() or root.resolve() == Path("~/Library/Mail").expanduser().resolve()
+            not path.is_dir() or path == Path(self.default_path).expanduser().resolve()
         ):
             raise IngestionError("Choose the local directory for one Mail account.")
-        ctx.transition("scan_mail")
-        known = set()
-        # A message already archived by another account still belongs to this one.
-        for record in ctx.l0_records():
-            if record.ref not in ctx.pipeline_refs:
-                continue
-            with ZipFile(ctx.l0_blob_path(record)) as archive:
-                known.update(archive.namelist())
-        scanned = added = 0
-        with TemporaryDirectory(dir=ctx.staging_dir) as tmp:
-            bundle = Path(tmp) / "mail.zip"
-            with ZipFile(bundle, "w", ZIP_DEFLATED, compresslevel=1) as archive:
-                for file in _files(root):
-                    raw = file.read_bytes()
-                    scanned += 1
-                    suffix = ".partial.emlx" if file.name.endswith(".partial.emlx") else file.suffix.lower()
-                    name = sha256(raw).hexdigest() + suffix
-                    if name in known:
-                        continue
-                    _mime_bytes(raw, name)
-                    archive.writestr(name, raw)
-                    known.add(name)
-                    added += 1
-            if scanned == 0:
-                raise IngestionError("No EMLX or EML files found. Check the Mail path and Full Disk Access.")
-            if added:
-                ctx.transition("capture")
-                ctx.put_l0_file(bundle, mime_type="application/zip", metadata={"archive_kind": "mail"})
-        ctx.data["stats"] = {"scanned": scanned, "added": added}
+        if not path.exists() or next(_files(path), None) is None:
+            raise IngestionError("No EMLX or EML files found. Check the Mail path and Full Disk Access.")
 
     def read_blob(self, ctx, record, inner_path=None):
         if not inner_path:
             return super().read_blob(ctx, record)
-        name, _, index = inner_path.partition("/")
-        with ZipFile(ctx.l0_blob_path(record)) as archive:
-            mail = _parse(archive.read(name), name)
-        for i, part in enumerate(mail.walk()):
+        name, _, index = inner_path.rpartition("/")
+        if record.external_uri:
+            root = reference_path(record)
+            token, _, name = name.partition("/")
+            file = next((f for f in _files(root) if _locator(root, f) == token), None)
+            if file is None or _name(file, raw := file.read_bytes()) != name:
+                raise IngestionError("The referenced attachment moved or changed.")
+        else:
+            with ZipFile(ctx.l0_blob_path(record)) as archive:
+                raw = archive.read(name)
+        for i, part in enumerate(_parse(raw, name).walk()):
             if str(i) == index and not part.is_multipart():
                 return part.get_payload(decode=True) or b"", part.get_content_type()
         raise IngestionError("Unknown MIME part.")
 
 
-class AppleMailToL1(SnapshotTransform):
+class AppleMailToL1(ReferenceTransform):
     name = "L0:apple-mail -> L1"
     input = "L0:apple-mail"
 
@@ -165,13 +175,84 @@ class AppleMailToL1(SnapshotTransform):
             for name in archive.namelist():
                 yield from self._message(archive.read(name), name, record)
 
-    def _message(self, raw: bytes, name: str, record: L0Record):
+    def read(self, path, record, *, state=None, query=None, ctx=None):
+        index = _mail_index(path, query) if query and query.since else None
+        target = query.id.partition(":part:")[0] if query and query.id else None
+        manifest = ctx.checkpoint(record) if target else (state or {})
+        # On the first sync of an old connection, identical bytes already have
+        # durable provenance (including attachment locators) in its ZIP archives.
+        archived = set()
+        if state == {} and ctx.active_refs:
+            for prior in ctx.l0_records():
+                if prior.blob_relpath and prior.ref in ctx.active_refs:
+                    with ZipFile(ctx.l0_blob_path(prior)) as archive:
+                        archived.update(archive.namelist())
+
+        seen = set()
+        added = 0
+        neighbors = {}
+        thread = None
+        for file in _files(path):
+            if index and file.is_relative_to(index[0]) and file.suffix == ".emlx":
+                if file.name.partition(".")[0] not in index[1]:
+                    continue
+            key = str(file.relative_to(path))
+            stat = file.stat()
+            stamp = [stat.st_mtime_ns, stat.st_size]
+            known = manifest.get(key)
+            if state is not None:
+                seen.add(key)
+            if known and known[:2] == stamp:
+                if state is not None:
+                    continue
+                if known[2] != target:
+                    if query.context:
+                        neighbors[file] = known[3]
+                    continue
+            raw = file.read_bytes()
+            name = _name(file, raw)
+            if state is not None and name in archived:
+                # Only the headers are needed to map a stable ID back to this file.
+                header = _mime_bytes(raw, name).replace(b"\r\n", b"\n").partition(b"\n\n")[0]
+                _, item_id, topic = _identity(BytesParser(policy=policy.default).parsebytes(header), name)
+                state[key] = [*stamp, item_id, _digest(topic)]
+                continue
+            for item in self._local_message(path, file, raw, name, record, stat):
+                if isinstance(item, Message):
+                    if state is not None:
+                        added += 1
+                        state[key] = [*stamp, item.id, _digest(item.thread)]
+                    elif target and query.context:
+                        if item.id == query.id:
+                            thread = item.thread
+                        elif item.id != target:
+                            neighbors[file] = _digest(item.thread)
+                if not target or item.id == query.id:
+                    yield item
+
+        if thread:
+            topic = _digest(thread)
+            for file, digest in neighbors.items():
+                if digest != topic:
+                    continue
+                raw = file.read_bytes()
+                for item in self._local_message(path, file, raw, _name(file, raw), record, file.stat()):
+                    if isinstance(item, Message) and item.thread == thread:
+                        yield item
+        if state is not None:
+            ctx.stats = {"scanned": len(seen), "added": added}
+            for key in state.keys() - seen:
+                del state[key]
+
+    def _local_message(self, path, file, raw, name, record, stat):
+        fallback = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+        locator = f"{_locator(path, file)}/{name}"
+        yield from self._message(raw, name, record, locator=locator, fallback=fallback)
+
+    def _message(self, raw: bytes, name: str, record: L0Record, *, locator=None, fallback=None):
         mail = _parse(raw, name)
-        message_id = str(mail.get("Message-ID", "")).strip() or name
-        digest = sha256(message_id.encode()).hexdigest()
-        key = f"apple-mail:{digest}"
-        refs = str(mail.get("References") or mail.get("In-Reply-To") or message_id).split()
-        date = timestamp(str(mail.get("Date", "")), record.captured_at)
+        message_id, key, thread = _identity(mail, name)
+        date = timestamp(str(mail.get("Date", "")), fallback or record.captured_at)
         subject = str(mail.get("Subject", ""))
         # An encoded line break in a display name can make headerregistry reject
         # the whole address. Fall back only for that field, never discard the body.
@@ -194,11 +275,11 @@ class AppleMailToL1(SnapshotTransform):
             attachments.append(attachment_id)
             yield Media(
                 id=attachment_id, source="apple-mail", time=date,
-                external_ref=f"{record.ref}#{name}/{i}", mime_type=part.get_content_type(),
+                external_ref=f"{record.ref}#{locator or name}/{i}", mime_type=part.get_content_type(),
                 caption=part.get_filename() or subject, provenance_refs=[record.ref],
             )
         yield Message(
-            id=key, source="apple-mail", time=date, thread=refs[0] if refs else message_id,
+            id=key, source="apple-mail", time=date, thread=thread,
             sender=sender,
             recipients=[address for _, address in recipients if address],
             body="\n\n".join(filter(None, [subject, _body(mail)])),

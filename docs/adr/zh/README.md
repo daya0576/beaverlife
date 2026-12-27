@@ -17,3 +17,4 @@
 | [ADR-0007](0007-self-evolution-agent-issue.md) | 自我进化 |
 | [ADR-0008](0008-static-web-ui.md) | 静态网页界面 |
 | [ADR-0009](0009-static-demo.md) | 静态演示 |
+| [ADR-0010](0010-l0-references-and-live-queries.md) | L0 引用与实时查询 |
