@@ -56,10 +56,10 @@ UI can inspect record samples in Data flow. Use one trusted server (prefer HTTPS
 a plain HTTP connection exposes the key on the network). Enter the server root
 or API URL and a read-only API key in separate local prompts. Allow asset reads;
 original downloads are only needed for binary retrieval.
-Import and sync scan the visible timeline and archive only new or changed metadata.
+Import and sync reference the visible timeline and normalize changed metadata without archiving it.
 Statistics uses daily counts only. Verify with search unless the user explicitly
 requests an original: `get` materializes it in the local cache. Deleting or hiding
-an asset does not erase prior snapshots.
+an asset does not erase previously normalized records.
 
 For separate Apple Mail accounts, check `beaverlife pipelines --source apple-mail`
 first. Confirm each local account directory and a short display label with the user.
@@ -84,13 +84,18 @@ pipeline for different feeds.
 Start a pipeline with `beaverlife start <source>`, run `beaverlife act <pipeline-id> import`,
 and later `beaverlife act <pipeline-id> sync` on demand. These are not background
 subscriptions. Messages and Apple Mail use one local reference per library or mailbox.
-Syncing an older connection adds the reference without deleting previous archives.
+A connection uses either archives or a reference, never both. For legacy Messages,
+Mail or Immich archives, stop writers and back up the store first. Run
+`python -m beaverlife.migrate_references --home <data_dir>` to check the conversion.
+Only with explicit approval, repeat with `--apply` to relink stored records and
+delete the obsolete archives. Do not remove files manually.
 Messages reads new rows and attachment metadata; Mail reads new or changed local
 files, including embedded MIME attachments. Normalized records persist, but a
 reference cannot restore an original after it changes or disappears.
 
 For recent messages on this Mac, use `beaverlife search --live --source imessage`
-or `--source apple-mail`. The default window is 24 hours; use ISO timestamps with
+or `--source apple-mail`. For recent timeline media use `--source immich --live`.
+The default window is 24 hours; use ISO timestamps with
 `--since` and `--until` to narrow it. Search sees only locally available content,
 not remote or undownloaded bodies. It does not sync or update the index.
 `get <id>` looks up a missing record live; use `get <id> --live` to bypass an older

@@ -21,13 +21,8 @@ function rawId(pipe) {
 }
 
 function rawCounts(feed) {
-  const refs = feed.references || 0;
-  const archives = feed.count - refs;
-  const count = (n, unit) => countHtml(n) + " " + unit + (n === 1 ? "" : "s");
-  return [
-    refs && (refs === 1 ? "Reference" : count(refs, "reference")),
-    archives && count(archives, "archive")
-  ].filter(Boolean).join(" · ");
+  if (feed.references) return "Reference";
+  return countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
 }
 
 function inputsFor(src, connections) {
@@ -67,13 +62,12 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const extra = text => `<span class="flow-extra">${esc(text)}</span>`;
       const size = feed.bytes ? extra(fmtBytes(feed.bytes)) : "";
       const count = rawCounts(feed);
-      const note = feed.references === 1 && feed.count > 1
-        ? "Reference<br>" + rawCounts({ count: feed.count - 1 }) : count;
+      const summary = feed.target ? count + " → " + esc(feed.target) : count;
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
         label: [name, platform].filter(Boolean).join(" · "),
         heading: esc(name) + (platform && !inline ? extra(platform) : ""),
-        note: note + size, total: feed.count, summary: count,
+        note: count + size, total: feed.count, summary,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }

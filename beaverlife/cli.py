@@ -62,7 +62,7 @@ def _build_welcome_payload(home_override: Path | str | None = None) -> dict[str,
         "agent_rules": [
             "First Run & Ingestion: if `initialized` is false, inspect free disk space / external SSDs, ask the user to choose `<data_dir>`, and run `beaverlife init <data_dir>` first. Then inspect `beaverlife status <source>`, follow `hint` to guide the user in natural language, never accept or pass passwords/API keys in chat (ask the user to run `beaverlife auth set <source> <key>` locally), and execute only actions listed in `actions`.",
             "Consumption: use `beaverlife search` for stable IDs and snippets, then `beaverlife get <id>` for full content, thread context, or materialized `blob_path`. "
-            "For current local data, use search --live --source imessage or apple-mail (default: last 24 hours) and get --live.",
+            "For current local data, use search --live --source imessage, apple-mail or immich (default: last 24 hours) and get --live.",
             "Self-Evolution (ADR-0007): on any failure, data defect, unknown format, slow query, missing capability, or user complaint (quote exact user words), do NOT modify code directly. Propose creating a GitHub issue; once the user agrees, deduplicate against existing issues and include Type, Symptom, sanitized Sample from `beaverlife inspect <source>`, and Scope (extension + version).",
         ],
     }
@@ -179,7 +179,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--type", choices=["Message", "Document", "Media", "Entity"], help="Filter by primitive type")
     p_search.add_argument("--source", help="Filter by source name")
     p_search.add_argument("--live", action="store_true",
-                          help="Read synced imessage or apple-mail references directly (default: last 24h)")
+                          help="Read imessage, apple-mail or immich references directly (default: last 24h)")
     p_search.add_argument("--entity", help="Filter by entity name, alias, or account")
     p_search.add_argument("--since", help="Filter items at or after ISO timestamp")
     p_search.add_argument("--until", help="Filter items at or before ISO timestamp")

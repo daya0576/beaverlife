@@ -334,12 +334,12 @@ def render_welcome_markdown(
 
     if src_id == "immich":
         lines.extend([
-            "Confirm the timeline library scope and UI access before importing. Metadata snapshots are permanent; "
+            "Confirm the timeline library scope and UI access before importing. The reference points to the Immich timeline; "
             "anyone who can reach the UI can inspect record samples. Use a trusted server (prefer HTTPS) and a read-only "
             "key for asset reads. Downloads are required only to retrieve originals.",
             f"Enter the server URL with `{cli_cmd} auth set immich url` and the key with "
             f"`{cli_cmd} auth set immich api_key` locally. Never paste credentials into prompts or parameters.",
-            "Use import, then sync by pipeline ID. Both scan the visible timeline and save only metadata changes.",
+            "Use import, then sync by pipeline ID. Both read timeline metadata without archiving it. Use search --live --source immich for recent media.",
             "",
         ])
 

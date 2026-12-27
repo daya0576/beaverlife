@@ -103,6 +103,7 @@ def _mail_index(root, query):
 
 class AppleMailToL0(ReferenceSource):
     default_path = "~/Library/Mail"
+    custom_label = "Local mailbox"
     name = "apple-mail -> L0"
     input = "source:apple-mail"
     output = "L0:apple-mail"
@@ -179,15 +180,6 @@ class AppleMailToL1(ReferenceTransform):
         index = _mail_index(path, query) if query and query.since else None
         target = query.id.partition(":part:")[0] if query and query.id else None
         manifest = ctx.checkpoint(record) if target else (state or {})
-        # On the first sync of an old connection, identical bytes already have
-        # durable provenance (including attachment locators) in its ZIP archives.
-        archived = set()
-        if state == {} and ctx.active_refs:
-            for prior in ctx.l0_records():
-                if prior.blob_relpath and prior.ref in ctx.active_refs:
-                    with ZipFile(ctx.l0_blob_path(prior)) as archive:
-                        archived.update(archive.namelist())
-
         seen = set()
         added = 0
         neighbors = {}
@@ -211,12 +203,6 @@ class AppleMailToL1(ReferenceTransform):
                     continue
             raw = file.read_bytes()
             name = _name(file, raw)
-            if state is not None and name in archived:
-                # Only the headers are needed to map a stable ID back to this file.
-                header = _mime_bytes(raw, name).replace(b"\r\n", b"\n").partition(b"\n\n")[0]
-                _, item_id, topic = _identity(BytesParser(policy=policy.default).parsebytes(header), name)
-                state[key] = [*stamp, item_id, _digest(topic)]
-                continue
             for item in self._local_message(path, file, raw, name, record, stat):
                 if isinstance(item, Message):
                     if state is not None:

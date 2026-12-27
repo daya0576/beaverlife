@@ -67,8 +67,8 @@ class L0Record:
             raise ValidationError("L0 captured_at must be a non-empty ISO timestamp")
         if not isinstance(self.fingerprint, str) or len(self.fingerprint.strip()) < 8:
             raise ValidationError("L0 fingerprint must be a non-empty content hash or digest")
-        if not self.blob_relpath and not self.external_uri:
-            raise ValidationError("L0Record requires either blob_relpath or external_uri")
+        if bool(self.blob_relpath) == bool(self.external_uri):
+            raise ValidationError("L0Record requires exactly one of blob_relpath or external_uri")
         _validate_json_dict(self.metadata, "metadata")
 
     def to_dict(self) -> dict[str, Any]:

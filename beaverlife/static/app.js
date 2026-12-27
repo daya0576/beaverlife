@@ -225,7 +225,9 @@ function connectionStats(pipe, source) {
   const state = pipe.category === "failed" ? '<span class="sync-error">Failed</span>'
     : pipe.category === "running" ? "Running"
     : pipe.category === "idle" && pipe.steps?.at(-1)?.status === "waiting" ? "Processing pending" : "";
-  return [progress, state].filter(Boolean).join(" · ");
+  const target = pipe.flow?.target;
+  const reference = target ? '<span class="ref-target">Reference → ' + esc(target) + '</span>' : "";
+  return [progress, state].filter(Boolean).join(" · ") + reference;
 }
 
 function renderInputs(pipes, source) {

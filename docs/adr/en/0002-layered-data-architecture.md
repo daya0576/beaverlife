@@ -12,7 +12,7 @@ Archives are permanent. A [source reference](0010-l0-references-and-live-queries
 
 | Layer | Contents | Mutability |
 |---|---|---|
-| L0 Raw | the file as received or an external reference with fingerprint and metadata snapshot; records source, captured time and lightweight metadata (e.g. covered time range) | append-only |
+| L0 Raw | the file as received or an external reference with a fingerprint; records source, captured time and lightweight metadata (e.g. covered time range) | append-only |
 | L1 Normalized | the 4 primitives ([ADR-0001](0001-minimal-canonical-primitives.md)), deduplicated by deterministic ID while accumulating L0 provenance refs | rebuildable |
 | View | search index, entity merging, timelines, health metrics, etc. | added, rebuilt or dropped on demand |
 
@@ -44,6 +44,6 @@ Originals already live in Immich, so no layer copies images; binary content is r
 
 | Layer | What is stored |
 |---|---|
-| L0 Raw | reference, fingerprint, metadata snapshot |
+| L0 Raw | timeline reference and fingerprint; no metadata archive |
 | L1 Normalized | `Media`, with people mapped to `Entity` |
 | View | search index |

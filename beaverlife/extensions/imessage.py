@@ -47,6 +47,7 @@ class IMessageToL0(ReferenceSource):
     title = "iMessage"
     platform = "macOS"
     default_path = "~/Library/Messages/chat.db"
+    custom_label = "Messages database"
     steps = (
         StepSpec("ready", "Messages access"),
         StepSpec("check_source", "Check database"),

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import ctypes
 from dataclasses import dataclass
 import hashlib
@@ -472,7 +472,7 @@ class Store:
 
     def _insert_l0(self, record: L0Record) -> None:
         record.validate()
-        with self._conn:
+        with nullcontext() if self._in_tx else self._conn:
             self._conn.execute(
                 """
                 INSERT INTO l0_records (

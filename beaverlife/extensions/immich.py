@@ -1,19 +1,18 @@
-"""Read-only Immich timeline snapshots. Originals remain on the configured server."""
+"""Read the visible Immich timeline. Originals remain on the configured server."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 from http.client import HTTPException
 import json
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from beaverlife.core.extension import IngestionError, SourceContext, StepSpec
 from beaverlife.core.models import Entity, L0Record, Media
-from beaverlife.extensions.snapshot import SnapshotSource, SnapshotTransform
+from beaverlife.extensions.reference import ReferenceSource, ReferenceTransform
 
 _ID = re.compile(r"[a-zA-Z0-9_-]+")
 
@@ -59,8 +58,20 @@ class _Client:
         except (OSError, HTTPException, ValueError):
             raise IngestionError("Cannot reach Immich. Check the server URL and connection.") from None
 
-    def assets(self):
-        params = {"size": 250, "withExif": True, "withPeople": True, "visibility": "timeline"}
+    def assets(self, query=None, *, size=250):
+        params = {"size": size, "withExif": True, "withPeople": True, "visibility": "timeline"}
+        if query and query.id:
+            prefix = f"immich:{self.server}:"
+            asset_id = query.id.removeprefix(prefix)
+            if not query.id.startswith(prefix) or not _ID.fullmatch(asset_id):
+                return
+            params["id"] = asset_id
+        elif query:
+            # The API filters UTC capture instants; L1 preserves the photographer's
+            # wall clock. Allow for timezone differences and filter exactly in Search.
+            margin = timedelta(days=2)
+            params["takenAfter"] = (query.since - margin).isoformat()
+            params["takenBefore"] = (query.until + margin).isoformat()
         seen = set()
         while True:
             raw, _ = self.request("/search/metadata", params, limit=32 * 1024 * 1024)
@@ -75,6 +86,8 @@ class _Client:
                         continue
                     if not _ID.fullmatch(asset["id"]):
                         raise ValueError
+                    if "id" in params and asset["id"] != params["id"]:
+                        raise IngestionError("Immich did not honor the requested asset ID.")
                     _capture_time(asset)
                     yield asset
                 params.pop("page", None)
@@ -101,7 +114,7 @@ def _capture_time(asset):
     return datetime.fromisoformat(asset["fileCreatedAt"]).isoformat()
 
 
-class ImmichToL0(SnapshotSource):
+class ImmichToL0(ReferenceSource):
     name = "immich -> L0"
     input = "source:immich"
     output = "L0:immich"
@@ -111,8 +124,8 @@ class ImmichToL0(SnapshotSource):
     group = "Media"
     description = "Index photos, videos, places and people from the Immich timeline. Originals stay on the server."
     steps = (
-        StepSpec("ready", "Connect server"), StepSpec("fetch", "Read timeline"),
-        StepSpec("capture", "Save metadata (L0)", ("done",)),
+        StepSpec("ready", "Connect server"), StepSpec("fetch", "Check timeline"),
+        StepSpec("capture", "Reference timeline (L0)", ("done",)),
     )
     records_label = "Import media and people (L1)"
     hint = "Set the server URL and API key locally with `auth set immich url` and `auth set immich api_key`."
@@ -121,37 +134,23 @@ class ImmichToL0(SnapshotSource):
     def capture(self, ctx: SourceContext) -> None:
         client = _Client(ctx)
         ctx.transition("fetch")
-        # Reconstruct the latest fingerprints from immutable deltas. Page shifts
-        # must not re-archive an entire library when a new photo appears.
-        known = {}
-        previous = None
-        for record in ctx.l0_records():
-            if record.metadata["server"] != client.server:
-                continue
-            previous = record.ref
-            with ctx.l0_blob_path(record).open("rb") as archive:
-                next(archive)  # Snapshot header
-                for line in archive:
-                    known[json.loads(line)["id"]] = sha256(line).digest()
+        if any(r.metadata.get("server") != client.server for r in ctx.l0_records() if r.ref in ctx.pipeline_refs):
+            raise IngestionError("Restore the configured Immich server before syncing.")
+        if not any(r.external_uri for r in ctx.l0_records() if r.ref in ctx.pipeline_refs):
+            next(client.assets(size=1), None)
+        uri = f"immich://{client.server}/timeline"
+        ctx.transition("capture")
+        ctx.put_l0_external(uri, sha256(uri.encode()).hexdigest(),
+                            metadata={"archive_kind": "reference", "server": client.server})
 
-        with TemporaryDirectory(dir=ctx.staging_dir) as folder:
-            path = Path(folder) / "assets.ndjson"
-            scanned = changed = 0
-            with path.open("wb") as out:
-                out.write(json.dumps({"server": client.server, "previous": previous}).encode() + b"\n")
-                for asset in client.assets():
-                    scanned += 1
-                    line = json.dumps(asset, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
-                    digest = sha256(line).digest()
-                    if known.get(asset["id"]) != digest:
-                        known[asset["id"]] = digest
-                        out.write(line)
-                        changed += 1
-            ctx.transition("capture")
-            if changed:
-                ctx.put_l0_file(path, mime_type="application/x-ndjson",
-                                metadata={"archive_kind": "metadata", "server": client.server})
-            ctx.data["stats"] = {"scanned": scanned, "changed": changed}
+    def reference_label(self, record):
+        return "Immich timeline"
+
+    def open_reference(self, ctx, record, query):
+        client = _Client(ctx)
+        if record.external_uri != f"immich://{client.server}/timeline":
+            raise IngestionError("Restore the configured Immich server before reading this timeline.")
+        return client.assets(query)
 
     def read_blob(self, ctx, record, inner_path=None):
         asset_id = inner_path or ""
@@ -163,31 +162,49 @@ class ImmichToL0(SnapshotSource):
         return client.request(f"/assets/{asset_id}/original")
 
 
-class ImmichToL1(SnapshotTransform):
+class ImmichToL1(ReferenceTransform):
     name = "L0:immich -> L1"
     input = "L0:immich"
 
     def items(self, path: Path, record: L0Record):
-        prefix = f"immich:{record.metadata['server']}:"
         with path.open("rb") as archive:
             next(archive)
             for line in archive:
-                asset = json.loads(line)
-                exif = asset.get("exifInfo") or {}
-                entities = []
-                for person in asset.get("people") or []:
-                    if not person.get("id") or person.get("isHidden"):
-                        continue
-                    key = prefix + "person:" + person["id"]
-                    entities.append(key)
-                    yield Entity(id=key, source="immich", name=(person.get("name") or "").strip() or "Unnamed person",
-                                 account=person["id"], provenance_refs=[record.ref])
-                place = ", ".join(dict.fromkeys(exif[k] for k in ("city", "state", "country") if exif.get(k)))
-                filename = asset.get("originalFileName", "")
-                yield Media(
-                    id=prefix + asset["id"], source="immich", time=_capture_time(asset),
-                    external_ref=f"{record.ref}#{asset['id']}", caption=exif.get("description") or filename,
-                    place=place or None, mime_type=asset.get("originalMimeType"), provenance_refs=[record.ref],
-                    metadata={"entities": entities, "filename": filename, "kind": asset["type"],
-                              "latitude": exif.get("latitude"), "longitude": exif.get("longitude")},
-                )
+                yield from self._items(json.loads(line), record)
+
+    def read(self, assets, record, *, state=None, query=None, ctx=None):
+        scanned = changed = 0
+        for asset in assets:
+            scanned += 1
+            if state is not None:
+                line = json.dumps(asset, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n"
+                digest = sha256(line.encode()).hexdigest()
+                if state.get(asset["id"]) == digest:
+                    continue
+                state[asset["id"]] = digest
+                changed += 1
+            yield from self._items(asset, record)
+        if state is not None:
+            ctx.stats = {"scanned": scanned, "changed": changed}
+
+    @staticmethod
+    def _items(asset, record):
+        prefix = f"immich:{record.metadata['server']}:"
+        exif = asset.get("exifInfo") or {}
+        entities = []
+        for person in asset.get("people") or []:
+            if not person.get("id") or person.get("isHidden"):
+                continue
+            key = prefix + "person:" + person["id"]
+            entities.append(key)
+            yield Entity(id=key, source="immich", name=(person.get("name") or "").strip() or "Unnamed person",
+                         account=person["id"], provenance_refs=[record.ref])
+        place = ", ".join(dict.fromkeys(exif[k] for k in ("city", "state", "country") if exif.get(k)))
+        filename = asset.get("originalFileName", "")
+        yield Media(
+            id=prefix + asset["id"], source="immich", time=_capture_time(asset),
+            external_ref=f"{record.ref}#{asset['id']}", caption=exif.get("description") or filename,
+            place=place or None, mime_type=asset.get("originalMimeType"), provenance_refs=[record.ref],
+            metadata={"entities": entities, "filename": filename, "kind": asset["type"],
+                      "latitude": exif.get("latitude"), "longitude": exif.get("longitude")},
+        )

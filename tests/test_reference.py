@@ -18,6 +18,7 @@ from beaverlife.core.models import ValidationError
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.extensions.imessage import APPLE_EPOCH
 from beaverlife.ui import _flow_rows, build_snapshot
+from beaverlife.migrate_references import migrate
 
 
 @pytest.fixture
@@ -145,7 +146,7 @@ def test_mail_live_scopes_index_uses_bodies_and_keeps_ids(kernel, tmp_path):
     assert kernel.act('apple-mail', 'sync')['data']['stats']['added'] == 0
 
 
-def test_legacy_archives_and_reference_coexist(kernel, tmp_path):
+def test_archive_conversion_checks_attachments_and_keeps_ids(kernel, tmp_path):
     root = tmp_path / 'account'
     root.mkdir()
     raw = write_mail(root / '1.emlx', 'original', 'Thu, 01 Jan 2026 00:00:00 +0000', attachment=True)
@@ -158,8 +159,21 @@ def test_legacy_archives_and_reference_coexist(kernel, tmp_path):
     row.l0_refs = [legacy.ref]
     row.state, row.category = 'done', 'idle'
     kernel.store.save_pipeline(row)
+    kernel.recompute(force=True)
+    old_path = kernel.store.l0_blob_path(legacy)
     (root / '1.emlx').unlink()
     write_mail(root / '2.emlx', 'next', 'Fri, 02 Jan 2026 00:00:00 +0000')
+    with pytest.raises(ValidationError, match='originals'):
+        migrate(kernel, apply=True)
+    assert old_path.exists() and kernel.store.list_l0('apple-mail') == [legacy]
+    (root / '1.emlx').write_bytes(raw)
+    assert migrate(kernel) == 1 and old_path.exists()
+    assert kernel.store.list_l0('apple-mail') == [legacy]
+    assert migrate(kernel, apply=True) == 1 and not old_path.exists()
+    assert migrate(kernel, apply=True) == 0
+    hit, = kernel.call_tool('search', query='original', type='Message')
+    old, = kernel.call_tool('get', id=hit['id'])['attachment_refs']
+    assert kernel.call_tool('get', id=old, include_binary=True)['binary'] == b'bytes'
     status = kernel.act(row.pipeline_id, 'sync')
     assert status['category'] == 'idle', status.get('error_reason')
     kernel.recompute(force=True)
@@ -169,8 +183,10 @@ def test_legacy_archives_and_reference_coexist(kernel, tmp_path):
     assert kernel.call_tool('get', id=old, include_binary=True)['binary'] == b'bytes'
     snapshot = build_snapshot(kernel.home, read_only=True)
     flow = snapshot['pipelines'][0]['connections'][0]['flow']
-    assert (flow['count'], flow['references']) == (2, 1)
-    assert snapshot['totals']['l0_archives'] == snapshot['totals']['l0_references'] == 1
+    assert (flow['count'], flow['references']) == (1, 1)
+    assert flow['target'] == 'Local mailbox'
+    assert snapshot['totals']['l0_archives'] == 0
+    assert snapshot['totals']['l0_references'] == 1
     rows = _flow_rows(kernel.home, {'type': ['Archive'], 'pipeline': [row.pipeline_id], 'platform': ['macOS']})
-    assert {r['kind'] for r in rows} == {'mail', 'reference'}
+    assert {r['kind'] for r in rows} == {'reference'}
     assert str(root) not in json.dumps(rows)

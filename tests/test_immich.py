@@ -1,6 +1,7 @@
-"""Exercise the complete snapshot, retrieval and read-only UI against a local fixture."""
+"""Exercise the timeline reference, retrieval and read-only UI against a local fixture."""
 
 from contextlib import closing, contextmanager
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Thread
@@ -11,7 +12,8 @@ import pytest
 
 from beaverlife.core.kernel import Kernel
 from beaverlife.extensions import register_builtin_extensions
-from beaverlife.ui import create_ui_server
+from beaverlife.ui import build_snapshot, create_ui_server
+from beaverlife.migrate_references import migrate
 
 
 @contextmanager
@@ -49,7 +51,9 @@ def library(tmp_path):
             params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(params)
             assert params["withPeople"] and params["withExif"] and params["visibility"] == "timeline"
-            if "page" in params:
+            if "id" in params:
+                page = {"items": [photo] if params["id"] == photo["id"] else []}
+            elif "page" in params:
                 assert params["page"] == 2
                 page = {"items": [dict(photo, id="deleted", isTrashed=True)], "nextCursor": "next"}
             elif "cursor" in params:
@@ -78,31 +82,65 @@ def test_metadata_deltas_and_binary_retrieval(library):
     assert result["category"] == "idle" and result["l0_count"] == 1
     assert "test-key" not in json.dumps(result)
     assert kernel.store.count_l1_by_type("immich") == {"Media": 2, "Entity": 1}
-    assert len(calls) == 3
+    assert len(calls) == 4
     record, = kernel.store.list_l0("immich")
-    archive = kernel.store.l0_blob_path(record).read_bytes()
-    assert b"test-key" not in archive and b"private" not in archive
+    assert not record.blob_relpath and record.external_uri.startswith("immich://")
+    assert "test-key" not in record.external_uri and "127.0.0.1" not in record.external_uri
+    assert not list(kernel.store.l0_blobs_dir.iterdir())
+    assert set(kernel.store.reference_checkpoint(record.ref)) == {"first", "second"}
     assert kernel.act("immich", "sync")["l0_count"] == 1
     hit, = kernel.call_tool("search", query="London", entity="Taylor")
     assert hit["time"] == "2024-02-29T01:00:00"
     photo["exifInfo"]["description"] = "Sunrise"
-    assert kernel.act("immich", "sync")["l0_count"] == 2
+    cursor = kernel.store.reference_checkpoint(record.ref)
+    row, = kernel.call_tool("search", query="Sunrise", source="immich", live=True, entity="Taylor",
+                            since="2024-02-28", until="2024-03-01")
+    assert row["id"] == hit["id"] and "takenAfter" in calls[-1]
+    assert kernel.call_tool("get", id=row["id"], live=True)["caption"] == "Sunrise"
+    assert calls[-1]["id"] == "first"
+    assert not kernel.call_tool("search", query="Sunrise")
+    assert kernel.store.reference_checkpoint(record.ref) == cursor
+    sync = kernel.act("immich", "sync")
+    assert sync["l0_count"] == 1 and sync["data"]["stats"]["changed"] == 1
     assert kernel.call_tool("search", query="Sunrise")[0]["id"] == hit["id"]
     del photo["exifInfo"]["description"]
-    assert kernel.act("immich", "sync")["l0_count"] == 3
+    assert kernel.act("immich", "sync")["l0_count"] == 1
     assert kernel.call_tool("get", id=hit["id"], cache_binary=False)["caption"] == "bridge.jpg"
     assert all(isinstance(call, dict) for call in calls)
     assert kernel.call_tool("get", id=hit["id"], include_binary=True, cache_binary=False)["binary"] == b"full"
     assert calls[-1] == "/api/assets/first/original"
 
 
-def test_flow_details_use_processed_archives_without_downloading_originals(library):
+def test_migration_preserves_asset_ids_and_seeds_the_next_sync(library):
+    kernel, photo, calls = library
+    server = sha256(kernel.credentials.get_for_source('immich')['url'].rstrip('/').encode()).hexdigest()[:16]
+    data = json.dumps({'server': server}) + '\n' + json.dumps(photo, sort_keys=True, separators=(',', ':')) + '\n'
+    legacy, _ = kernel.store.put_l0_bytes('immich', data.encode(), metadata={'server': server, 'archive_kind': 'metadata'})
+    pipe = kernel.start_pipeline('immich')
+    row = kernel.store.get_pipeline(pipe['pipeline_id'])
+    row.l0_refs, row.state, row.category = [legacy.ref], 'done', 'idle'
+    kernel.store.save_pipeline(row)
+    kernel.recompute(force=True)
+    hit, = kernel.call_tool('search', query='London')
+    assert migrate(kernel, apply=True) == 1
+    target, = kernel.store.list_l0('immich')
+    item = kernel.store.get_l1(hit['id'])
+    assert item.external_ref == target.ref + '#first' and item.provenance_refs == [target.ref]
+    result = kernel.act('immich', 'sync')
+    assert result['l0_refs'] == [target.ref] and result['data']['stats'] == {'scanned': 2, 'changed': 1}
+    snapshot = build_snapshot(kernel.home, read_only=True)
+    assert snapshot['pipelines'][0]['connections'][0]['flow']['target'] == 'Immich timeline'
+    assert 'test-key' not in json.dumps(snapshot) and all(isinstance(call, dict) for call in calls)
+
+
+def test_flow_details_use_processed_references_without_downloading_originals(library):
     kernel, _, calls = library
     kernel.act("immich", "import")
     with serve(create_ui_server(port=0, home=kernel.home)) as base:
         path = base + "/api/flow?pipeline=immich-1&platform=Web&type="
         with urlopen(path + "Archive") as response:
             archive, = json.load(response)
+            assert archive["kind"] == "reference" and archive["size_bytes"] is None
             assert set(archive) == {"ref", "captured_at", "kind", "size_bytes"}
         with urlopen(path + "Media") as response:
             rows = json.load(response)
@@ -113,7 +151,7 @@ def test_flow_details_use_processed_archives_without_downloading_originals(libra
             with pytest.raises(HTTPError) as err:
                 urlopen(base + "/api/flow?" + query)
             assert err.value.code == 400
-        assert len(calls) == 3
+        assert len(calls) == 4
 
 
 def test_statistics_only_exposes_counts(library):
@@ -142,7 +180,7 @@ def test_statistics_only_exposes_counts(library):
             with pytest.raises(HTTPError) as err:
                 urlopen(base + "/api/" + path)
             assert err.value.code == 404
-        assert len(calls) == 3
+        assert len(calls) == 4
 
 
 def test_missing_key_and_redirect_are_safe(tmp_path):

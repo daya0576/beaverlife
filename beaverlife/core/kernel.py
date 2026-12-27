@@ -305,6 +305,9 @@ class Kernel:
             extension_version=ext.version,
             store=self.store,
             active_refs=active_refs,
+            reference_reader=lambda record, query: self._sources[source].open_reference(
+                self._make_source_ctx(source, data={}), record, query,
+            ),
         )
 
     def _make_view_ctx(self, view_name: str, ext: ViewExtension, *, reset: bool = False) -> ViewContext:
@@ -648,6 +651,9 @@ class Kernel:
                     "bytes": sum(archives[r]["size_bytes"] or 0 for r in refs),
                     "latest": max(archives[r]["captured_at"] for r in refs),
                 }
+                if flow["references"] and len(refs) == 1:
+                    record = self.store.get_l0(next(iter(refs)))
+                    flow["target"] = self._sources[source].reference_label(record)
                 card["flow"] = flow
                 # Otherwise the source totals already describe this connection exactly.
                 if len(refs) != len(archives):

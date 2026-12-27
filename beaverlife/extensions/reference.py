@@ -1,4 +1,4 @@
-"""Local references share a reader between daily ingestion and on-demand queries."""
+"""Source references share a reader between daily ingestion and on-demand queries."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -31,6 +31,8 @@ class ReferenceSource(SnapshotSource):
         return view
 
     def act(self, ctx, state, action, params):
+        if any(r.blob_relpath for r in ctx.l0_records() if r.ref in ctx.pipeline_refs):
+            raise IngestionError("Back up this library and run beaverlife.migrate_references before syncing.")
         scope = {key: ctx.data[key] for key in self.options if key in ctx.data}
         if state == "done" and params and self._options({**scope, **params}) != scope:
             raise IngestionError("Start a new connection to change the source path or account.")
@@ -45,6 +47,15 @@ class ReferenceSource(SnapshotSource):
             raise IngestionError("The source path changed. Check the original connection.")
         ctx.transition("capture")
         ctx.put_l0_external(uri, sha256(uri.encode()).hexdigest(), metadata={"archive_kind": "reference"})
+
+    def open_reference(self, ctx, record, query):
+        return reference_path(record)
+
+    def reference_label(self, record):
+        # Do not expose arbitrary local paths, usernames or server addresses in the UI.
+        if record.external_uri == Path(self.default_path).expanduser().resolve().as_uri():
+            return self.default_path
+        return self.custom_label
 
     def check(self, path: Path, ctx: SourceContext) -> None:
         raise NotImplementedError
@@ -61,7 +72,7 @@ class ReferenceTransform(SnapshotTransform):
                     continue
                 try:
                     state = ctx.checkpoint(record)
-                    items = self.read(reference_path(record), record, state=state, ctx=ctx)
+                    items = self.read(ctx.open_reference(record), record, state=state, ctx=ctx)
                     ctx.put_l1_batch(items, keep_first_message=True)
                     ctx.save_checkpoint(record, state)
                 except (OSError, sqlite3.Error):
@@ -77,7 +88,7 @@ class ReferenceTransform(SnapshotTransform):
 
     def read_live(self, record: L0Record, query: LiveQuery, ctx: TransformContext):
         try:
-            yield from self.read(reference_path(record), record, query=query, ctx=ctx)
+            yield from self.read(ctx.open_reference(record, query), record, query=query, ctx=ctx)
         except (OSError, sqlite3.Error, IngestionError, ValueError, OverflowError):
             raise ValidationError("Cannot read the live source. Check availability and permissions.") from None
 

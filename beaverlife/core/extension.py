@@ -214,7 +214,9 @@ class TransformContext:
         extension_version: str,
         store: Store,
         active_refs: Iterable[str] | None = None,
+        reference_reader: Callable[[L0Record, LiveQuery | None], Any] | None = None,
     ) -> None:
+        self._reference_reader = reference_reader
         self.active_refs = None if active_refs is None else frozenset(active_refs)
         self.stats: dict[str, int] = {}
         self.source = source
@@ -230,6 +232,11 @@ class TransformContext:
 
     def l0_records(self) -> list[L0Record]:
         return self._store.list_l0(self.source)
+
+    def open_reference(self, record: L0Record, query: LiveQuery | None = None):
+        if self._reference_reader is None or record.source != self.source or not record.external_uri:
+            raise ValidationError("Reference not available for this source")
+        return self._reference_reader(record, query)
 
     def checkpoint(self, record: L0Record) -> dict[str, Any]:
         if record.source != self.source:
@@ -406,6 +413,12 @@ class SourceExtension(BaseExtension):
 
     def act(self, ctx: SourceContext, state: str, action: str, params: Mapping[str, Any]) -> str:
         raise NotImplementedError
+
+    def open_reference(self, ctx: SourceContext, record: L0Record, query: LiveQuery | None):
+        raise IngestionError("This source does not support references.")
+
+    def reference_label(self, record: L0Record) -> str:
+        return ""
 
     def read_blob(
         self,

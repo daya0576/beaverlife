@@ -259,7 +259,10 @@ class SearchView(ViewExtension):
             if lower > upper:
                 raise ValidationError("since must not be after until")
             items = {}
+            labels = {}
             for item in ctx.iter_live(source, LiveQuery(since=lower, until=upper)):
+                if isinstance(item, Entity):
+                    labels[item.id] = [item.name, item.account, *item.aliases]
                 if item.time and (not type or type == item.type):
                     time = _instant(item.time)
                     if lower <= time <= upper:
@@ -270,7 +273,7 @@ class SearchView(ViewExtension):
             with closing(sqlite3.connect(":memory:")) as conn:
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA temp_store=MEMORY")
-                self._build(conn, items.values(), {})
+                self._build(conn, items.values(), labels)
                 return self._search(conn, query, type, source, entity, None, None, limit)
 
         if not (ctx.view_dir / "index.db").exists():
