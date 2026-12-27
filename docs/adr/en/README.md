@@ -17,4 +17,4 @@ As AI grows more capable, a carefully engineered memory system is often worse th
 | [ADR-0007](0007-self-evolution-agent-issue.md) | Self-Evolution |
 | [ADR-0008](0008-static-web-ui.md) | Static Web UI |
 | [ADR-0009](0009-static-demo.md) | Static Demo |
-| [ADR-0010](0010-l0-references-and-live-queries.md) | L0 Refs & Live Queries |
+| [ADR-0010](0010-l0-references-and-incremental-sync.md) | L0 Refs & Delta Sync |

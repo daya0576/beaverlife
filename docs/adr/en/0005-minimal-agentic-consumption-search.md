@@ -8,7 +8,7 @@ Agents consuming personal context should not couple to L0 or L1 storage internal
 
 ## Decision
 
-Agents consume data only through views. Each view declares its read-only tools; v1 ships `View:search` with two two-step tools: `search` and `get`.
+Agents consume data only through views. In v1, `View:search` exposes two tools: `search` and `get`. Agents cannot edit records directly, but the `update` option on `search` can trigger an [incremental sync](0010-l0-references-and-incremental-sync.md).
 
 | View | Exposed tools | Stage |
 |---|---|---|

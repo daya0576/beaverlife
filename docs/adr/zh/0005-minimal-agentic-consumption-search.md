@@ -8,7 +8,7 @@
 
 ## 决策
 
-智能体只通过 View 使用数据。每个 View 声明自己暴露的只读工具；第一阶段仅由 `View:search` 暴露两步工具：`search` 与 `get`。
+智能体只通过 View 使用数据。第一阶段由 `View:search` 暴露两个工具：`search` 与 `get`。智能体不能直接修改记录，但可通过 `search` 的 `update` 参数触发[增量同步](0010-l0-references-and-incremental-sync.md)。
 
 | View | 暴露的工具 | 阶段 |
 |---|---|---|

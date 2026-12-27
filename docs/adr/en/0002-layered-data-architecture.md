@@ -8,7 +8,7 @@ Parsing, transcription and recognition improve every year; today's results may b
 
 ## Decision
 
-Archives are permanent. A [source reference](0010-l0-references-and-live-queries.md) can be read without copying the original, but cannot restore a version the source no longer retains.
+Archives are permanent. A [source reference](0010-l0-references-and-incremental-sync.md) can be read without copying the original, but cannot restore a version the source no longer retains.
 
 | Layer | Contents | Mutability |
 |---|---|---|

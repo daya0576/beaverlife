@@ -46,7 +46,7 @@ Your agent will guide you through installation and ask what to import and where 
 | 0007 | [Self-Evolution](docs/adr/en/0007-self-evolution-agent-issue.md) | Verified facts from ingestion or use file sanitized issues that trigger workflow and extension optimization. |
 | 0008 | [Static Web UI](docs/adr/en/0008-static-web-ui.md) | A native browser frontend and Python JSON API ship together without a frontend build step. |
 | 0009 | [Static Demo](docs/adr/en/0009-static-demo.md) | The public demo uses real counts, fictional records and no personal API. |
-| 0010 | [L0 References and Live Queries](docs/adr/en/0010-l0-references-and-live-queries.md) | Search synced records or read a supported source directly. |
+| 0010 | [L0 References and Incremental Sync](docs/adr/en/0010-l0-references-and-incremental-sync.md) | Search one index, with optional incremental sync before or after the query. |
 
 ## Build ADR Site
 
