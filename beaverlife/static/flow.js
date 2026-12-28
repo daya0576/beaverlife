@@ -4,6 +4,7 @@ import { tableFor } from "./samples.js";
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 
 function archivePlatform(source, kind) {
+  if (source === "pi") return "CLI";
   if (source === "apple-mail" || source === "imessage") return "macOS";
   if (source === "rss" || source === "web" || source === "immich") return "Web";
   if (source !== "wechat") return "";
@@ -21,6 +22,7 @@ function rawId(pipe) {
 }
 
 function rawCounts(feed) {
+  if (feed.references > 1) return countHtml(feed.references) + " references";
   if (feed.references) return "Reference";
   return countHtml(feed.count) + (feed.count === 1 ? " archive" : " archives");
 }
@@ -30,6 +32,13 @@ function inputsFor(src, connections) {
     id: rawId(p), platform: p.platform, name: p.title, ...p.flow,
     query: new URLSearchParams({ pipeline: p.pipeline_id, platform: p.platform || "" })
   }));
+  // Pi devices share a single connection. A device selection still uses its own pipeline query.
+  if (src.source === "pi" && inputs.length > 1) {
+    return [{
+      id: "raw:pi:CLI", platform: "CLI", count: src.l0_count, references: src.l0_count,
+      query: new URLSearchParams({ source: src.source, kind: "reference" })
+    }];
+  }
   // Older imports may have no associated connection.
   const unlinked = new Map();
   for (const archive of src.archives || []) {
