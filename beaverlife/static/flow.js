@@ -64,20 +64,20 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
   for (const src of sources) {
     const inputs = inputsFor(src, connections);
     if (!inputs.length) continue;
+    const showPlatform = new Set(inputs.map(feed => feed.platform)).size > 1;
     for (const feed of inputs) {
       const { id, platform } = feed;
       const name = feed.name || src.title || src.source;
       const title = platform && !inline ? `${name} · ${platform}` : name;
-      const extra = text => `<span class="flow-extra">${esc(text)}</span>`;
-      const size = feed.bytes ? extra(fmtBytes(feed.bytes)) : "";
+      const size = feed.bytes ? " · " + fmtBytes(feed.bytes) : "";
       const count = rawCounts(feed);
-      const summary = feed.target ? count + " → " + esc(feed.target) : count;
+      const summary = count + size + (feed.target ? " → " + esc(feed.target) : "");
       raw.set(id, {
-        title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
+        title, icon: inline ? renderSourceIcon(src) : "", inputs: [], type: "Archive", query: feed.query,
         inputKind: feed.references ? "reference" : "archive",
         label: [name, platform].filter(Boolean).join(" · "),
-        heading: esc(name) + (platform && !inline ? extra(platform) : ""),
-        note: count + size, total: feed.count, summary,
+        heading: showPlatform ? title : name,
+        note: inline ? count + size : count, total: feed.count, summary,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -119,7 +119,7 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
     columns[column].set(id, {
       title: id === "View:search" ? "Search index" : viewName(id),
       icon: id === "View:search" ? searchIcon : icons.Document,
-      note: `Version ${esc(view.version)}`, inputs: [...inputs]
+      note: `${inline ? "Version " : "v"}${esc(view.version)}`, inputs: [...inputs]
     });
   }
   return columns;
@@ -278,7 +278,8 @@ export function dataFlow(root, options) {
         <h2>${["Raw data (L0)", "Normalized records (L1)"][i] || "Derived views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
           <button type="button" data-node="${esc(id)}" class="flow-node"${node.inputKind ? ` data-input="${node.inputKind}"` : ""}>
-            ${node.icon || ""}<span><strong>${node.heading || esc(node.title)}</strong><span>${node.note}</span></span>
+            ${options.inline ? node.icon || "" : ""}
+            <span><strong title="${esc(node.title)}">${esc(node.heading || node.title)}</strong><span>${node.note}</span></span>
           </button>`).join("") || `<span class="page-sub">${i === 1 ? "No records yet" : "No views yet"}</span>`}</div>
       </section>`).join("");
     root.innerHTML = `<div class="flow-board"><div class="flow-graph">
