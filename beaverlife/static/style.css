@@ -102,7 +102,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #flow .flow-node>span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-width:0}
 #flow .flow-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #flow .flow-node>span>span{flex:none}
-#flow [data-input=reference]>span>span{color:light-dark(#367469,#91bcad);font-weight:500}
+#flow [data-input=reference]>span>span{display:none}
 .flow-node:is(:hover,:focus-visible){background:var(--hover-bg)}
 .flow-node[aria-pressed=true]{background:var(--active-bg)}
 .flow-node strong,.flow-node>span>span{display:block}
