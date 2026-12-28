@@ -102,8 +102,8 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #flow .flow-node>span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-width:0}
 #flow .flow-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #flow .flow-node>span>span{flex:none}
-#flow [data-input=reference]>span>span{display:none}
-.flow-node[aria-pressed=true]{border-color:var(--dim)}
+#flow [data-input]>span>span{display:none}
+.flow-node:is(:hover,[aria-pressed=true]){border-color:var(--dim)}
 .flow-node strong,.flow-node>span>span{display:block}
 .flow-node strong{font-size:13.5px;font-weight:500}
 .flow-node>span>span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
