@@ -65,18 +65,21 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
     const inputs = inputsFor(src, connections);
     if (!inputs.length) continue;
     const showPlatform = new Set(inputs.map(feed => feed.platform)).size > 1;
+    const webSource = src.source === "rss" ? "RSS" : src.source === "web" ? "Web" : "";
     for (const feed of inputs) {
       const { id, platform } = feed;
       const name = feed.name || src.title || src.source;
-      const title = platform && !inline ? `${name} · ${platform}` : name;
+      const parts = webSource ? [webSource, feed.name] : [name, platform];
+      const label = parts.filter(Boolean).join(" · ");
+      const distinguish = webSource ? inputs.length > 1 : showPlatform;
+      const heading = distinguish ? label : webSource || name;
       const size = feed.bytes ? " · " + fmtBytes(feed.bytes) : "";
       const count = rawCounts(feed);
       const reference = feed.references > 0 && feed.references === feed.count;
       raw.set(id, {
-        title, icon: inline ? renderSourceIcon(src) : "", inputs: [], query: feed.query,
+        label, title: inline ? name : label, heading: inline ? name : heading,
+        icon: inline ? renderSourceIcon(src) : "", inputs: [], query: feed.query,
         type: reference ? "Reference" : "Archive",
-        label: [name, platform].filter(Boolean).join(" · "),
-        heading: showPlatform ? title : name,
         note: inline ? count + size : count, total: feed.count, summary: count + size,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
