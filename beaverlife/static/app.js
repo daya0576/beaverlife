@@ -13,6 +13,7 @@ const PRIMITIVE_ICONS = {
 const SOURCE_ICONS = {
   "apple-mail": '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>',
   imessage: '<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3c5.8 0 10.5 3.8 10.5 8.5S17.8 20 12 20a13 13 0 0 1-3.4-.45L3.5 21l1.1-3.5a7.8 7.8 0 0 1-3.1-6C1.5 6.8 6.2 3 12 3Z"/></svg>',
+  pi: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>',
   web: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>',
   rss: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="19" r="1"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg>',
   wechat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 4C5.22 4 2 6.69 2 10c0 1.89 1.05 3.57 2.7 4.67l-.68 2.05a.35.35 0 0 0 .5.42l2.36-1.36c.74.19 1.52.29 2.32.29.31 0 .62-.02.92-.05A5.46 5.46 0 0 1 9.8 14.2c0-3.22 3.13-5.82 7-5.82.19 0 .38.01.57.02C16.59 5.86 13.23 4 9.2 4Zm-2.4 3.9a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/><path d="M16.8 9.6c-3.31 0-6 2.24-6 5s2.69 5 6 5c.66 0 1.3-.09 1.9-.25l1.94 1.12a.3.3 0 0 0 .43-.35l-.56-1.69C21.89 17.51 22.8 16.12 22.8 14.6c0-2.76-2.69-5-6-5Zm-2 2.95a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>',
@@ -94,6 +95,9 @@ function buildPrompt(src, setup) {
   }
   if (src.source === "immich") {
     return `Read ${url} and help me connect Immich. Check existing connections and confirm the library scope first. Guide me through local credential setup without asking for secrets in chat. Import timeline metadata only.`;
+  }
+  if (src.source === "pi") {
+    return `Read ${url} and help me connect Pi Coding Agent. Check existing connections first. Confirm the device, session directory and private scope. Index user text and final replies only.`;
   }
   if (src.source === "web") {
     return `Read ${url} and help me archive a web page. Ask for the URL if missing. Check existing connections first. Use one pipeline per URL. For a sign-in page, pause for me to log in and confirm the content before importing.`;

@@ -321,6 +321,19 @@ def render_welcome_markdown(
             "",
         ])
 
+    if src_id == "pi":
+        lines.extend([
+            "Confirm private scope first. Use one connection per device. The default is ~/.pi/agent/sessions "
+            "on the service host. Choose a non-sensitive public label. Only user text and completed assistant "
+            "replies are indexed. They can include secrets. The UI omits conversation samples; CLI search and "
+            "get can read them. Treat assistant replies as generated text, not evidence of user statements.",
+            "For a different machine, run `python -m beaverlife.pi_export <new-private-directory>` there. "
+            "Transfer only that directory over a trusted private channel to a dedicated directory on the "
+            "service host. Set path to the directory containing portable/. Refresh the export before syncing. "
+            "Originals stay on the source device. Removing a session does not erase indexed messages.",
+            "",
+        ])
+
     if src_id == "web":
         lines.extend([
             "Check existing pages first. Use one connection per final HTTPS URL without secrets or fragments. "
@@ -352,6 +365,7 @@ def render_welcome_markdown(
             f"{cli_cmd} start {src_id}" + {
                 "wechat": " [-p mode=history|live]",
                 "rss": " -p url=<public-https-feed>",
+                "pi": " [-p path=<sessions-directory>] [-p label=<device>]",
                 "web": " -p url=<https-page> [-p mode=browser]",
             }.get(src_id, ""),
             f"{cli_cmd} status <pipeline_id>",
@@ -412,6 +426,11 @@ def _connection_previews() -> dict[str, list[dict[str, Any]]]:
     return previews
 
 
+def _public_samples(rows):
+    # This HTTP service has no authentication. Also filter cross-source requests.
+    return [row for row in rows if row["source"] != "pi"]
+
+
 def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
     if "type" not in query or any(len(v) != 1 for k, v in query.items() if k != "kind"):
         raise ValidationError("Select one flow node")
@@ -441,7 +460,7 @@ def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
             rows = [row for ref, row in archives.items() if ref in refs]
             rows.sort(key=lambda row: row["captured_at"], reverse=True)
             return [{key: row[key] for key in fields} for row in rows[:10]]
-    return latest_l1(home, kind, source=source, refs=refs)
+    return _public_samples(latest_l1(home, kind, source=source, refs=refs))
 
 
 def create_ui_server(
@@ -569,12 +588,12 @@ def create_ui_server(
                     query = parse_qs(parsed.query, keep_blank_values=True)
                     if set(query) - {"day", "type", "source"} or any(len(v) != 1 for v in query.values()):
                         raise ValidationError("Invalid sample filters")
-                    self._json(sample_l1(
+                    self._json(_public_samples(sample_l1(
                         res.home if res.initialized else None,
                         day=query.get("day", [""])[0],
                         kind=query.get("type", [""])[0],
                         source=query.get("source", [""])[0],
-                    ))
+                    )))
                     return
 
                 match = _WELCOME_SOURCE_RE.fullmatch(path)

@@ -329,7 +329,8 @@ class SearchView(ViewExtension):
                 "type": row["type"],
                 "source": row["source"],
                 "time": row["time"],
-                "snippet": build_snippet(row["display_text"], query),
+                "snippet": (f"[{row['id'].rsplit(':', 1)[-1]}] " if row["source"] == "pi" else "")
+                           + build_snippet(row["display_text"], query),
             }
             for row in rows
         ]

@@ -98,7 +98,7 @@ class UiAndFirstRunTest(unittest.TestCase):
             self.assertEqual(welcome["origin"], "uninitialized")
             self.assertFalse((fake_home / ".beaverlife").exists())
             sources = {s["source"]: s for s in welcome["sources"]}
-            self.assertEqual(set(sources), {"wechat", "imessage", "apple-mail", "rss", "immich", "web"})
+            self.assertEqual(set(sources), {"wechat", "imessage", "apple-mail", "rss", "immich", "web", "pi"})
             self.assertEqual(sources["wechat"]["title"], "WeChat")
             self.assertEqual(welcome["pipelines"], [])
             self.assertEqual(len(sources["wechat"]["steps"]), 5)
