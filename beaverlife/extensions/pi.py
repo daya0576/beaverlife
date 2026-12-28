@@ -99,7 +99,7 @@ class PiToL0(ReferenceSource):
     next_step = "Confirm the session directory and device."
     description = "Index user text and final assistant replies from Pi sessions."
     options = {"path": "Pi sessions directory", "label": "Optional public device label"}
-    hint = "Use one connection per device. Confirm the directory and private scope before import."
+    hint = "Use one pipeline per device. Confirm the directory and private scope before import."
 
     def pipeline_title(self, state, data):
         return f"{self.title} · {data['label']}" if data.get("label") else self.title

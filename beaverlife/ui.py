@@ -323,7 +323,7 @@ def render_welcome_markdown(
 
     if src_id == "pi":
         lines.extend([
-            "Confirm private scope first. Use one connection per device. The default is ~/.pi/agent/sessions "
+            "Confirm private scope first. Use one pipeline per device under the Pi connection. The default is ~/.pi/agent/sessions "
             "on the service host. Choose a non-sensitive public label. Only user text and completed assistant "
             "replies are indexed. They can include secrets. The UI omits conversation samples; CLI search and "
             "get can read them. Treat assistant replies as generated text, not evidence of user statements.",

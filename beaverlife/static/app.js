@@ -222,7 +222,7 @@ function renderImportDetails(pipe, showAction) {
     ${next ? `<p class="next-step"><strong>Next step:</strong> ${esc(next)}</p>` : ""}`;
 }
 
-const inputNames = { rss: "feed", web: "page" };
+const inputNames = { pi: "device", rss: "feed", web: "page" };
 
 function connectionStats(pipe, source) {
   const progress = importSummary(pipe, source) || (pipe.category === "waiting" ? "Waiting to import" : "");
@@ -247,7 +247,8 @@ function renderInputs(pipes, source) {
       </button>
     </header>
     <div class="input-list">${pipes.map(pipe => {
-      const label = esc(pipe.title || source.title);
+      const title = pipe.title || source.title;
+      const label = esc(source.source === "pi" ? title.replace(/^Pi Coding Agent · /, "") : title);
       if (!multiple) return `<div class="input-name">${label}</div>`;
       return `<div class="input-row">
         <button type="button" class="input-filter" data-filter="${esc(pipe.pipeline_id)}">
