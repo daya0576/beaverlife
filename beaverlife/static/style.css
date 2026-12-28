@@ -97,12 +97,12 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 #flow .flow-lane:first-of-type{flex:1.5}
 .flow-lane h2{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:.04em;margin:0;text-align:center}
 .flow-stack{display:flex;flex:1;flex-direction:column;justify-content:center;gap:6px;text-align:center}
-.flow-node{position:relative;display:flex;min-width:0;align-items:center;padding:6px 12px;background:var(--code-bg);border:0;border-radius:5px;text-align:left;font:inherit;color:var(--fg);cursor:pointer;overflow-wrap:anywhere}
+.flow-node{position:relative;display:flex;min-width:0;align-items:center;padding:6px 12px;background:transparent;border:1px solid var(--border);border-radius:5px;text-align:left;font:inherit;color:var(--fg);cursor:pointer;overflow-wrap:anywhere}
 #flow .flow-node{min-height:44px}
 #flow .flow-node>span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-width:0}
 #flow .flow-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #flow .flow-node>span>span{flex:none}
-#flow [data-input=archive]>span>span{color:var(--fg);font-weight:500}
+#flow [data-input=reference]>span>span{color:light-dark(#367469,#91bcad);font-weight:500}
 .flow-node:is(:hover,:focus-visible){background:var(--hover-bg)}
 .flow-node[aria-pressed=true]{background:var(--active-bg)}
 .flow-node strong,.flow-node>span>span{display:block}
@@ -211,7 +211,7 @@ code{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .inline-graph .flow-board{border:0;border-radius:0}
 .inline-graph .flow-graph{padding:0 1px 2px;gap:7%}
 .inline-graph .flow-stack,.inline-graph .flow-lane{gap:8px}
-:where(.inline-graph) .flow-node{padding:8px 10px;gap:8px;border-radius:7px;background:var(--surface);border:1px solid var(--border)}
+:where(.inline-graph) .flow-node{padding:8px 10px;gap:8px;border-radius:7px;background:var(--surface)}
 .inline-graph .flow-node strong{font-size:13px}
 .inline-graph .flow-node>svg,.inline-graph .src-icon{width:26px;height:26px;padding:4px}
 .inline-graph .src-icon svg{width:16px;height:16px}
