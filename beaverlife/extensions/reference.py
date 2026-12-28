@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from pathlib import Path
+import socket
 import sqlite3
 from urllib.parse import unquote, urlsplit
 
@@ -52,10 +53,22 @@ class ReferenceSource(SnapshotSource):
         return reference_path(record)
 
     def reference_label(self, record):
-        # Do not expose arbitrary local paths, usernames or server addresses in the UI.
+        # Keep the overview generic. Only an opened reference requests a location.
         if record.external_uri == Path(self.default_path).expanduser().resolve().as_uri():
             return self.default_path
         return self.custom_label
+
+    def reference_location(self, ctx, record):
+        # Show only canonical home-relative paths. Do not probe the filesystem
+        # or disclose usernames, arbitrary external paths or URI components.
+        uri = record.external_uri or ""
+        if not uri.startswith("file:///"):
+            return None
+        path = Path(unquote(urlsplit(uri).path))
+        home = Path.home()
+        if ".." in path.parts or not path.is_relative_to(home) or path.as_uri() != uri:
+            return None
+        return socket.gethostname(), str(Path("~") / path.relative_to(home))
 
     def check(self, path: Path, ctx: SourceContext) -> None:
         raise NotImplementedError

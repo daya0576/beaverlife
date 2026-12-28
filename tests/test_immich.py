@@ -142,11 +142,20 @@ def test_flow_details_use_processed_references_without_downloading_originals(lib
             archive, = json.load(response)
             assert archive["kind"] == "reference" and archive["size_bytes"] is None
             assert set(archive) == {"ref", "captured_at", "kind", "size_bytes"}
+        with urlopen(path + "Reference") as response:
+            location, = json.load(response)
+            assert location["host"].startswith("127.0.0.1:")
+            assert location["path"] == "/api/search/metadata"
+            assert set(location) == {"ref", "captured_at", "host", "path"}
         with urlopen(path + "Media") as response:
             rows = json.load(response)
             assert len(rows) == 2
             assert all(archive["ref"] in row["provenance_refs"] for row in rows)
-        for query in ("type=Archive", "type=Media&pipeline=immich-1", "type=Media&type=Message",
+        kernel.credentials.set("immich", "url", "https://other.example/api")
+        with urlopen(path + "Reference") as response:
+            location, = json.load(response)
+            assert location["host"] is None and location["path"] is None
+        for query in ("type=Archive", "type=Reference", "type=Media&pipeline=immich-1", "type=Media&type=Message",
                       "type=Media&pipeline=immich-1&platform=other"):
             with pytest.raises(HTTPError) as err:
                 urlopen(base + "/api/flow?" + query)

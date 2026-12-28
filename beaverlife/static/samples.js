@@ -1,6 +1,7 @@
 import { fmtBytes } from "./format.js";
 
 const columns = {
+  Reference: { host: "Host", path: "Path" },
   Archive: { captured_at: "Captured", kind: "Type", size_bytes: "Size", ref: "Reference" },
   Message: { time: "Time", source: "Source", sender: "Sender", thread: "Thread", body: "Message" },
   Document: { time: "Time", source: "Source", title: "Title", text: "Text" },
@@ -21,7 +22,8 @@ function display(value) {
 }
 
 export function tableFor(type, records) {
-  const fields = columns[type];
+  const fields = type === "Reference" && records.some(row => row.device)
+    ? { device: "Device", ...columns.Reference } : columns[type];
   const wrapper = document.createElement("div");
   wrapper.className = "sample-scroll";
   const table = document.createElement("table");
@@ -56,13 +58,17 @@ export function tableFor(type, records) {
       } else {
         label.textContent = display(record[key]);
       }
-      row.insertCell().append(label);
+      const cell = row.insertCell();
+      if (type === "Reference") cell.dataset.label = fields[key];
+      cell.append(label);
     }
     const detail = body.insertRow();
     detail.hidden = true;
     const cell = detail.insertCell();
     cell.colSpan = header.cells.length;
-    row.addEventListener("click", () => {
+    // Keep paths selectable without toggling the record details.
+    const trigger = type === "Reference" ? toggle : row;
+    trigger.addEventListener("click", () => {
       if (!cell.firstChild) {
         const pre = document.createElement("pre");
         pre.textContent = JSON.stringify(record, null, 2);

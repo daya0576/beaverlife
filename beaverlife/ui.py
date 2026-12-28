@@ -431,6 +431,27 @@ def _public_samples(rows):
     return [row for row in rows if row["source"] != "pi"]
 
 
+def _reference_rows(kernel: Kernel, source: str, rows) -> list[dict[str, Any]]:
+    # A device label describes the origin, not necessarily the host serving its files.
+    devices = {}
+    if source == "pi":
+        for pipe in kernel.store.list_pipelines(source):
+            for ref in pipe.l0_refs:
+                devices[ref] = pipe.data.get("label")
+
+    result = []
+    for row in rows:
+        record = kernel.store.get_l0(row["ref"])
+        if not record or not record.external_uri:
+            continue
+        host, path = kernel.reference_location(record) or (None, None)
+        item = {"ref": record.ref, "captured_at": record.captured_at, "host": host, "path": path}
+        if devices.get(record.ref):
+            item["device"] = devices[record.ref]
+        result.append(item)
+    return result
+
+
 def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
     if "type" not in query or any(len(v) != 1 for k, v in query.items() if k != "kind"):
         raise ValidationError("Select one flow node")
@@ -439,8 +460,9 @@ def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
     source = ""
     refs = None
     with closing(Kernel(home, read_only=True)) as kernel:
-        if filters == {"pipeline", "platform"}:
+        if kind == "Reference" or filters == {"pipeline", "platform"}:
             register_builtin_extensions(kernel)
+        if filters == {"pipeline", "platform"}:
             source, refs = kernel.connection_scope(query["pipeline"][0], query["platform"][0])
         elif filters in ({"source"}, {"source", "kind"}) and query["source"][0]:
             source = query["source"][0]
@@ -451,14 +473,19 @@ def _flow_rows(home: Path, query: dict[str, list[str]]) -> list[dict[str, Any]]:
         elif filters:
             raise ValidationError("Invalid flow filters")
 
-        if kind == "Archive":
+        if kind in ("Archive", "Reference"):
             if refs is None:
-                raise ValidationError("Select an archive node")
+                raise ValidationError("Select an input node")
             archives = kernel.store.processed_archives(source)
             # Never expose blob paths, external URIs or raw archive metadata.
             fields = ("ref", "kind", "captured_at", "size_bytes")
-            rows = [row for ref, row in archives.items() if ref in refs]
+            rows = [
+                row for ref, row in archives.items()
+                if ref in refs and (kind == "Archive" or row["is_reference"])
+            ]
             rows.sort(key=lambda row: row["captured_at"], reverse=True)
+            if kind == "Reference":
+                return _reference_rows(kernel, source, rows[:10])
             return [{key: row[key] for key in fields} for row in rows[:10]]
     return _public_samples(latest_l1(home, kind, source=source, refs=refs))
 

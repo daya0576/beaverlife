@@ -23,6 +23,8 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class _Client:
+    search_path = "/search/metadata"
+
     def __init__(self, ctx: SourceContext):
         url = ctx.credentials.get("url", "").strip().rstrip("/")
         self.key = ctx.credentials.get("api_key", "").strip()
@@ -74,7 +76,7 @@ class _Client:
             params["takenBefore"] = (query.until + margin).isoformat()
         seen = set()
         while True:
-            raw, _ = self.request("/search/metadata", params, limit=32 * 1024 * 1024)
+            raw, _ = self.request(self.search_path, params, limit=32 * 1024 * 1024)
             try:
                 page = json.loads(raw)["assets"]
                 if not isinstance(page["items"], list):
@@ -146,11 +148,22 @@ class ImmichToL0(ReferenceSource):
     def reference_label(self, record):
         return "Immich timeline"
 
-    def open_reference(self, ctx, record, query):
+    def _reference_client(self, ctx, record):
         client = _Client(ctx)
         if record.external_uri != f"immich://{client.server}/timeline":
             raise IngestionError("Restore the configured Immich server before reading this timeline.")
-        return client.assets(query)
+        return client
+
+    def reference_location(self, ctx, record):
+        try:
+            client = self._reference_client(ctx, record)
+        except IngestionError:
+            return None
+        endpoint = urlsplit(client.url + client.search_path)
+        return endpoint.netloc, endpoint.path
+
+    def open_reference(self, ctx, record, query):
+        return self._reference_client(ctx, record).assets(query)
 
     def read_blob(self, ctx, record, inner_path=None):
         asset_id = inner_path or ""

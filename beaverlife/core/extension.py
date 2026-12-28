@@ -420,6 +420,10 @@ class SourceExtension(BaseExtension):
     def reference_label(self, record: L0Record) -> str:
         return ""
 
+    def reference_location(self, ctx: SourceContext, record: L0Record) -> tuple[str, str] | None:
+        """Display host and path for an opened reference, without reading the target."""
+        return None
+
     def read_blob(
         self,
         ctx: SourceContext,

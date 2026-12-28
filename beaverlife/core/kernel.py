@@ -26,6 +26,7 @@ from beaverlife.core.extension import (
     project_source_steps,
 )
 from beaverlife.core.models import (
+    L0Record,
     PrimitiveType,
     SOURCE_RE,
     VALID_PRIMITIVE_TYPES,
@@ -612,6 +613,10 @@ class Kernel:
                     archives = self.store.processed_archives(row.source)
                     return row.source, frozenset(self._connection_refs(pipe, card, archives))
         raise ValidationError("Unknown connection")
+
+    def reference_location(self, record: L0Record) -> tuple[str, str] | None:
+        ext = self._require_source(record.source)
+        return ext.reference_location(self._make_source_ctx(record.source, {}), record)
 
     def connection_activity(self, day: str) -> list[dict[str, Any]]:
         """Return counts only, using the same archive ownership as Data Flow."""

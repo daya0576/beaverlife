@@ -71,13 +71,13 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const title = platform && !inline ? `${name} · ${platform}` : name;
       const size = feed.bytes ? " · " + fmtBytes(feed.bytes) : "";
       const count = rawCounts(feed);
-      const summary = count + size + (feed.target ? " → " + esc(feed.target) : "");
+      const reference = feed.references > 0 && feed.references === feed.count;
       raw.set(id, {
-        title, icon: inline ? renderSourceIcon(src) : "", inputs: [], type: "Archive", query: feed.query,
-        inputKind: feed.references ? "reference" : "archive",
+        title, icon: inline ? renderSourceIcon(src) : "", inputs: [], query: feed.query,
+        type: reference ? "Reference" : "Archive",
         label: [name, platform].filter(Boolean).join(" · "),
         heading: showPlatform ? title : name,
-        note: inline ? count + size : count, total: feed.count, summary,
+        note: inline ? count + size : count, total: feed.count, summary: count + size,
         counts: feed.l1_by_type || src.l1_by_type || {}
       });
     }
@@ -184,7 +184,7 @@ export function dataFlow(root, options) {
     const { signal } = pending;
     const query = new URLSearchParams(scope);
     query.set("type", type);
-    const items = type === "Archive" ? "inputs" : "records";
+    const items = type === "Reference" ? "references" : type === "Archive" ? "inputs" : "records";
     body.textContent = `Loading ${items}…`;
     try {
       const rows = await options.getJson("/api/flow?" + query, { signal });
@@ -213,7 +213,6 @@ export function dataFlow(root, options) {
         ${node.outputs.length ? `<span>Used by: ${names(node.outputs)}</span>` : ""}`;
       return;
     }
-    const archive = node.type === "Archive";
     detail.innerHTML = `<div class="flow-heading">
       <strong>${esc(node.title)}</strong>
       <span></span>
@@ -224,13 +223,13 @@ export function dataFlow(root, options) {
     const refresh = () => {
       const input = nodes.get(connection);
       const total = input?.counts[node.type] ?? node.total;
-      const count = archive ? node.summary : countHtml(total) + (total === 1 ? " record" : " records");
+      const count = node.query ? node.summary : countHtml(total) + (total === 1 ? " record" : " records");
       detail.querySelector(".flow-heading span").innerHTML = total > 10 ? `Latest 10 of ${count}` : count;
       loadRows(body, node.type, node.query || input?.query || all);
     };
-    if (!archive && options.inline && inputs.length === 1) {
+    if (!node.query && options.inline && inputs.length === 1) {
       connection = node.inputs[0];
-    } else if (!archive) {
+    } else if (!node.query) {
       if (!node.inputs.includes(connection)) connection = "";
       const filter = document.createElement("select");
       filter.setAttribute("aria-label", "Filter by connection");
@@ -277,7 +276,7 @@ export function dataFlow(root, options) {
       <section class="flow-lane">
         <h2>${["Raw data (L0)", "Normalized records (L1)"][i] || "Derived views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
-          <button type="button" data-node="${esc(id)}" class="flow-node"${node.inputKind ? ` data-input="${node.inputKind}"` : ""}>
+          <button type="button" data-node="${esc(id)}" class="flow-node"${node.query ? ` data-input="${node.type.toLowerCase()}"` : ""}>
             ${options.inline ? node.icon || "" : ""}
             <span><strong title="${esc(node.title)}">${esc(node.heading || node.title)}</strong><span>${node.note}</span></span>
           </button>`).join("") || `<span class="page-sub">${i === 1 ? "No records yet" : "No views yet"}</span>`}</div>

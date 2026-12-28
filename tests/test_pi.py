@@ -1,4 +1,5 @@
 import json
+import socket
 from threading import Thread
 from urllib.request import urlopen
 
@@ -7,7 +8,7 @@ import pytest
 from beaverlife.core.kernel import Kernel
 from beaverlife.extensions import register_builtin_extensions
 from beaverlife.pi_export import export
-from beaverlife.ui import create_ui_server
+from beaverlife.ui import _flow_rows, create_ui_server
 
 
 def turn(key, role, content, **extra):
@@ -41,7 +42,7 @@ def library(tmp_path):
     kernel.close()
 
 
-def test_pi_projection_references_and_identity(library, tmp_path):
+def test_pi_projection_references_and_identity(library, tmp_path, monkeypatch):
     kernel, root, file = library
     mirror = tmp_path / "mirror"
     assert export(root, mirror) == (1, 3)
@@ -53,6 +54,12 @@ def test_pi_projection_references_and_identity(library, tmp_path):
         assert result["category"] == "idle" and result["l0_count"] == 1
         assert result["title"].endswith(path.name)
     assert all(r.external_uri and not r.blob_relpath for r in kernel.store.list_l0("pi"))
+    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    rows = _flow_rows(kernel.home, {"type": ["Reference"], "source": ["pi"], "kind": ["reference"]})
+    assert {(r["device"], r["host"], r["path"]) for r in rows} == {
+        (p.name, socket.gethostname(), "~/" + p.name) for p in (root, mirror)
+    }
+    assert str(tmp_path) not in json.dumps(rows) and "private" not in json.dumps(rows)
     assert kernel.store.count_l1("pi") == 3
     assert not kernel.call_tool("search", source="pi", query="private")
     hit, = kernel.call_tool("search", source="pi", query="Answer")
