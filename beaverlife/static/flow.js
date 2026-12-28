@@ -292,8 +292,6 @@ export function dataFlow(root, options) {
       node.button = button;
       node.outputs = [];
       observer.observe(button);
-      button.addEventListener("mouseenter", () => { if (!selected) highlight(id); });
-      button.addEventListener("mouseleave", () => { if (!selected) highlight(null); });
     }
     for (const [to, node] of nodes) {
       for (const from of node.inputs) {
