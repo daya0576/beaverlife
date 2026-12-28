@@ -74,6 +74,7 @@ function buildGraph(sources, totals, connections, { renderSourceIcon, icons, inl
       const summary = feed.target ? count + " → " + esc(feed.target) : count;
       raw.set(id, {
         title, icon: renderSourceIcon(src), inputs: [], type: "Archive", query: feed.query,
+        inputKind: feed.references ? "reference" : "archive",
         label: [name, platform].filter(Boolean).join(" · "),
         heading: esc(name) + (platform && !inline ? extra(platform) : ""),
         note: count + size, total: feed.count, summary,
@@ -276,7 +277,7 @@ export function dataFlow(root, options) {
       <section class="flow-lane">
         <h2>${["Raw data (L0)", "Normalized records (L1)"][i] || "Derived views"}</h2>
         <div class="flow-stack">${Array.from(column, ([id, node]) => `
-          <button type="button" data-node="${esc(id)}" class="flow-node">
+          <button type="button" data-node="${esc(id)}" class="flow-node"${node.inputKind ? ` data-input="${node.inputKind}"` : ""}>
             ${node.icon || ""}<span><strong>${node.heading || esc(node.title)}</strong><span>${node.note}</span></span>
           </button>`).join("") || `<span class="page-sub">${i === 1 ? "No records yet" : "No views yet"}</span>`}</div>
       </section>`).join("");
